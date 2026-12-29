@@ -55,6 +55,14 @@ struct StationConfig {
   bool allow_skip = true;
   bool allow_prev = true;
   bool show_controls = false;
+
+  /* "auto" (OpenSL ES first, then AMLAudio), "opensl" or "amlaudio". */
+  std::string audio_backend = "auto";
+
+  /* In-game integration; see docs/SA_200_HOOKS.md (SA 2.00 armeabi-v7a). */
+  bool hooks_enabled = true;
+  bool mute_game_radio = true;
+  bool follow_game_volume = true;
 };
 
 /* Fills the known keys of an existing document, keeping unknown entries. */

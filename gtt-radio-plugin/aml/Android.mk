@@ -22,6 +22,8 @@ LOCAL_SRC_FILES := \
     src/main.cpp \
     src/aml_audio_output.cpp \
     src/gtasa_hooks.cpp \
+    src/opensl_output.cpp \
+    src/minimp3_impl.cpp \
     include/mod/logger.cpp \
     ../core/src/config.cpp \
     ../core/src/ini.cpp \
@@ -34,6 +36,7 @@ LOCAL_SRC_FILES := \
 
 LOCAL_C_INCLUDES := \
     $(LOCAL_PATH)/include \
+    $(LOCAL_PATH)/third_party/minimp3 \
     $(LOCAL_PATH)/../core/include
 
 LOCAL_CPPFLAGS += -std=c++17 -Os -DNDEBUG -fexceptions -frtti
@@ -43,7 +46,7 @@ LOCAL_CPPFLAGS += -ffunction-sections -fdata-sections
 LOCAL_LDFLAGS += -Wl,--gc-sections
 # Keep the vendored AML logger free of its bundled stb_sprintf.
 LOCAL_CPPFLAGS += -DDONT_USE_STB -DDONT_IMPLEMENT_STB
-LOCAL_LDLIBS += -llog
+LOCAL_LDLIBS += -llog -lOpenSLES
 
 # JNIEXPORT keeps OnModLoad/__GetModInfo visible for AML's dlsym lookups.
 include $(BUILD_SHARED_LIBRARY)

@@ -19,6 +19,7 @@ constexpr const char* kSectionStation = "station";
 constexpr const char* kSectionFolder = "folder";
 constexpr const char* kSectionPlayback = "playback";
 constexpr const char* kSectionControls = "controls";
+constexpr const char* kSectionHooks = "hooks";
 
 void AddWarning(std::vector<std::string>* warnings, const std::string& text) {
   if (warnings == nullptr || warnings->size() >= 200) {
@@ -166,6 +167,14 @@ void ApplyConfig(Ini* ini, const StationConfig& config) {
   ini->Set(kSectionControls, "skip", config.allow_skip ? "1" : "0");
   ini->Set(kSectionControls, "prev", config.allow_prev ? "1" : "0");
   ini->Set(kSectionControls, "dialog", config.show_controls ? "1" : "0");
+
+  ini->Set(kSectionPlayback, "backend", config.audio_backend);
+
+  ini->Set(kSectionHooks, "enable", config.hooks_enabled ? "1" : "0");
+  ini->Set(kSectionHooks, "mute_game_radio",
+           config.mute_game_radio ? "1" : "0");
+  ini->Set(kSectionHooks, "follow_game_volume",
+           config.follow_game_volume ? "1" : "0");
 }
 
 StationConfig ConfigFromIni(const Ini& ini,
@@ -228,6 +237,23 @@ StationConfig ConfigFromIni(const Ini& ini,
   config.allow_prev = ini.GetBool(kSectionControls, "prev", config.allow_prev);
   config.show_controls =
       ini.GetBool(kSectionControls, "dialog", config.show_controls);
+
+  const std::string backend =
+      Ini::Trim(ini.Get(kSectionPlayback, "backend", config.audio_backend));
+  if (backend == "auto" || backend == "opensl" || backend == "amlaudio") {
+    config.audio_backend = backend;
+  } else {
+    AddWarning(warnings, "gtt_radio.ini: unknown audio backend '" + backend +
+                             "', using auto");
+    config.audio_backend = "auto";
+  }
+
+  config.hooks_enabled =
+      ini.GetBool(kSectionHooks, "enable", config.hooks_enabled);
+  config.mute_game_radio =
+      ini.GetBool(kSectionHooks, "mute_game_radio", config.mute_game_radio);
+  config.follow_game_volume = ini.GetBool(kSectionHooks, "follow_game_volume",
+                                          config.follow_game_volume);
 
   return config;
 }

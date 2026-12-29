@@ -22,14 +22,16 @@
 #include <mod/logger.h>
 
 #include "aml_audio_output.h"
+#include "backend_router.h"
 #include "gtasa_hooks.h"
+#include "opensl_output.h"
 #include "gttradio/config.h"
 #include "gttradio/manifest.h"
 #include "gttradio/paths.h"
 #include "gttradio/player.h"
 #include "gttradio/scanner.h"
 
-MYMOD(net.gttdroid.radio, GTTDroid Custom Radio, 1.0, GTTDroid)
+MYMOD(net.gttdroid.radio, GTTDroid Custom Radio, 1.1, GTTDroid)
 NEEDGAME(com.rockstargames.gtasa)
 
 namespace {
@@ -37,10 +39,14 @@ namespace {
 gttradio::StationConfig g_config;
 gttradio::Playlist g_playlist;
 gttradio::Player g_player;
-AmlAudioOutput g_output;
+AmlAudioOutput g_amlaudio;
+gttradio::OpenslAudioOutput g_opensl;
+gttradio::BackendRouter g_output;
 std::string g_config_path;
 std::string g_manifest_path;
 bool g_playback_started = false;
+/* Last value the game asked for through SetMusicMasterVolume(), 0..127. */
+int g_game_music_volume = 100;
 
 std::string ResolveConfigPath() {
   std::vector<std::string> candidates;
@@ -80,7 +86,14 @@ void LogWarnings(const std::vector<std::string>& warnings) {
 }
 
 void ApplyVolume() {
-  g_player.SetVolume(static_cast<float>(g_config.volume) / 100.0f);
+  float scale = static_cast<float>(g_config.volume) / 100.0f;
+  if (g_config.follow_game_volume && gtasa::Installed()) {
+    int game = g_game_music_volume;
+    if (game < 0) game = 0;
+    if (game > 127) game = 127;
+    scale *= static_cast<float>(game) / 127.0f;
+  }
+  g_player.SetVolume(scale);
 }
 
 gttradio::ScanOptions BuildScanOptions() {
@@ -102,7 +115,7 @@ std::uint32_t PickSeed() {
 
 bool StartPlayback() {
   if (!g_output.Available()) {
-    logger->Error("no audio backend (AMLAudio) available");
+    logger->Error("no audio backend available (OpenSL ES failed, no AMLAudio)");
     return false;
   }
   if (!g_player.Start()) {
@@ -115,6 +128,43 @@ bool StartPlayback() {
     aml->ShowToast(true, "GTT Radio: %s", track->name.c_str());
   }
   return true;
+}
+
+/* --- in-game radio callbacks (game thread, SA 2.00 armeabi-v7a) --------- */
+
+void OnHookRadioStart(int station) {
+  if (!g_config.enabled) {
+    return;
+  }
+  if (g_playback_started) {
+    g_player.Resume();
+    g_player.Next();
+  } else if (!StartPlayback()) {
+    return;
+  }
+  if (g_config.mute_game_radio) {
+    gtasa::SetGameRadioMuted(true);
+  }
+  const gttradio::Track* track = g_player.Current();
+  if (track != nullptr) {
+    aml->ShowToast(false, "GTT Radio: %s", track->name.c_str());
+  }
+  logger->Info("in-game radio start (station %d)", station);
+}
+
+void OnHookRadioStop() {
+  g_player.Stop();
+  g_playback_started = false;
+  gtasa::SetGameRadioMuted(false);
+}
+
+void OnHookPause() { g_player.Pause(); }
+
+void OnHookResume() { g_player.Resume(); }
+
+void OnHookGameVolume(int volume) {
+  g_game_music_volume = volume;
+  ApplyVolume();
 }
 
 /*
@@ -225,11 +275,23 @@ void ShowControlsDialog() {
 
 void OnLifecycle(int event, void* data) {
   (void)data;
-  if (event != LIFECYCLE_RESUME || !g_config.enabled) {
+  if (!g_config.enabled) {
+    return;
+  }
+  if (event == LIFECYCLE_PAUSE || event == LIFECYCLE_FOCUS_LOST) {
+    g_player.Pause();
+    return;
+  }
+  if (event != LIFECYCLE_RESUME && event != LIFECYCLE_FOCUS_GAINED) {
     return;
   }
   /* Auto-rescan when the player comes back from the background. */
-  if (RescanRadio(false) && g_config.autostart && !g_playback_started) {
+  if (!RescanRadio(false)) {
+    return;
+  }
+  if (gtasa::Installed()) {
+    g_player.Resume();
+  } else if (g_config.autostart && !g_playback_started) {
     StartPlayback();
   }
 }
@@ -258,8 +320,15 @@ ON_MOD_LOAD() {
   logger->SetTag("GTT Radio");
   logger->Info("GTTDroid Custom Radio %s", modinfo->VersionString());
 
-  g_output.Init(aml, logger);
+  g_amlaudio.Init(aml, logger);
   LoadConfiguration();
+  /* [playback] backend= selects the sinks; auto wires both. */
+  g_output.SetOpensl(g_config.audio_backend == "amlaudio" ? nullptr : &g_opensl);
+  g_output.SetAmlAudio(g_config.audio_backend == "opensl" ? nullptr : &g_amlaudio);
+  logger->Info("audio backend: %s (OpenSL ES %s, AMLAudio %s)",
+               g_config.audio_backend.c_str(),
+               g_opensl.Available() ? "ready" : "unavailable",
+               g_amlaudio.Available() ? "ready" : "unavailable");
 
   if (!g_config.enabled) {
     logger->Info("disabled in gtt_radio.ini ([station] enabled=0)");
@@ -269,10 +338,22 @@ ON_MOD_LOAD() {
     return;
   }
 
-  const gtasa::HookResult hooks = gtasa::TryInstall(aml, logger);
+  gtasa::HookResult hooks = gtasa::HookResult::kDisabled;
+  if (g_config.hooks_enabled) {
+    const gtasa::RadioCallbacks callbacks = {&OnHookRadioStart,
+                                             &OnHookRadioStop,
+                                             &OnHookPause,
+                                             &OnHookResume,
+                                             &OnHookGameVolume};
+    hooks = gtasa::Install(aml, logger, callbacks);
+  }
   logger->Info("game hooks: %s", gtasa::ResultName(hooks));
 
-  if (g_config.autostart) {
+  /*
+   * With live hooks the station starts when the player enters a vehicle, so
+   * autostart would double-play. Standalone mode keeps the old behaviour.
+   */
+  if (g_config.autostart && hooks != gtasa::HookResult::kInstalled) {
     StartPlayback();
   }
   if (g_config.show_controls) {
@@ -284,9 +365,9 @@ ON_MOD_LOAD() {
 ON_ALL_MODS_LOAD() {
   /* An audio provider mod may have registered "AMLAudio" after our load. */
   if (!g_output.Available()) {
-    g_output.Init(aml, logger);
+    g_amlaudio.Init(aml, logger);
     if (g_output.Available() && g_config.autostart && g_config.enabled &&
-        !g_playback_started) {
+        !g_playback_started && !gtasa::Installed()) {
       StartPlayback();
     }
   }
@@ -295,8 +376,12 @@ ON_ALL_MODS_LOAD() {
 ON_NEW_INTERFACE() {
   if (name != nullptr && std::strcmp(name, "AMLAudio") == 0 &&
       !g_output.Available()) {
-    g_output.Init(aml, logger);
-    if (g_config.autostart && g_config.enabled && !g_playback_started) {
+    g_amlaudio.Init(aml, logger);
+    if (g_config.audio_backend != "opensl") {
+      g_output.SetAmlAudio(&g_amlaudio);
+    }
+    if (g_config.autostart && g_config.enabled && !g_playback_started &&
+        !gtasa::Installed()) {
       StartPlayback();
     }
   }

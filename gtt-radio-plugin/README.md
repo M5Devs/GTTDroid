@@ -5,8 +5,8 @@ GTA: San Andreas Mobile that turns any folder of audio files into a radio
 station, plus a portable C++17 core that the GTTDroid app reuses.
 
 ```
-/sdcard/Music/Mahraganat/   ->   gtt_radio.ini   ->   AML plugin -> AMLAudio
-        (your .mp3 files)        (station config)      (this mod)   (game audio)
+/sdcard/Music/Mahraganat/  ->  gtt_radio.ini  ->  AML plugin  ->  OpenSL ES + minimp3
+       (your .mp3 files)       (station config)     (this mod)      (device audio)
 ```
 
 No `.osw` or OBB repacking: songs stay in a normal folder and can be changed at
@@ -34,19 +34,30 @@ folder.
 
 | Part | State |
 |---|---|
-| `core/` portable playlist + config library | complete, unit-tested on Linux (Debug/Release/ASan+UBSan) |
+| `core/` portable playlist + config library | complete, unit-tested on Linux (58 cases / 413 checks) |
 | `aml/` AML adapter (32/64-bit `.so`) | complete, cross-compiled with NDK 27 for `armeabi-v7a` + `arm64-v8a` |
-| Playback through AML `"AMLAudio"` | complete (streaming decode, optional interface) |
-| In-game radio slot takeover (`mode=replace`) | **blocked on verified `libGTASA.so` offsets** — see below |
+| MP3 playback (OpenSL ES + minimp3, no external mod) | complete, ~50 KB of buffers, streaming decode |
+| `.wav` / `.ogg` playback | through AML `"AMLAudio"` when an audio provider mod is installed |
+| In-game radio on **SA 2.00 `armeabi-v7a`** | complete: start/stop, station switching, pause/resume, volume follow |
+| In-game radio on 2.10 | not enabled; standalone player only (version-gated) |
 
-### No invented game offsets
+### How the 2.00 integration works
 
-`aml/src/gtasa_hooks.cpp` contains zero hard-coded `libGTASA.so` addresses.
-Every profile (2.00 ARM32, 2.10 ARM32/ARM64) is `verified = false` with
-`TODO(verify-offset)` documentation, and `TryInstall()` never calls
-`aml->Hook()`/`PatchMemory()` while that is the case. Until someone verifies
-the addresses on an exact APK build, the plugin plays through AML's documented
-`IAudio` interface (`"AMLAudio"`) and logs a clear warning instead of crashing.
+`aml/src/gtasa_hooks.cpp` hooks ten `CAudioEngine` functions **by mangled symbol
+name** resolved at load with `aml->GetSym()` — there is not a single hard-coded
+`libGTASA.so` address in the plugin. The hook path is only installed when the
+game reports version `2.00`, the build is 32-bit (`armeabi-v7a`) and the
+required symbols resolved; every other build logs the reason and keeps the
+standalone player. Every symbol cites its open-source reference in
+[`docs/SA_200_HOOKS.md`](docs/SA_200_HOOKS.md).
+
+What you get on 2.00: the folder starts when the car radio starts, the radio
+wheel switches tracks, the pause menu pauses the stream, leaving the vehicle
+stops it, and the volume follows the game's music slider. The vanilla station
+is muted while yours plays (`[hooks] mute_game_radio=1`).
+
+The HUD station name is **not** replaced: that needs a frontend text hook no
+verified 2.00 reference exposes, so it is deliberately not guessed.
 
 ## Layout
 
@@ -54,16 +65,20 @@ the addresses on an exact APK build, the plugin plays through AML's documented
 core/                     pure C++17, no AML/Android headers
   include/gttradio/       ini, config, scanner, manifest, playlist, player, paths
   src/                    implementation
-  tests/                  ctest suite (39+ cases)
+  tests/                  ctest suite (58 cases / 413 checks)
 aml/                      AML adapter
   include/mod/            vendored AML 1.5.0 headers (MIT, see README there)
   src/main.cpp            MYMOD entry points, config load, scan, toasts, dialog
-  src/aml_audio_output.*  IAudioOutput over AML "AMLAudio"
-  src/gtasa_hooks.*       version-guarded stubs, no unverified offsets
+  src/aml_audio_output.*  IAudioOutput over AML "AMLAudio" (wav/ogg, optional)
+  src/opensl_output.*     IAudioOutput over OpenSL ES + minimp3 (mp3, built in)
+  src/backend_router.h    picks OpenSL for .mp3, AMLAudio otherwise
+  src/gtasa_hooks.*       SA 2.00 symbol hooks (see docs/SA_200_HOOKS.md)
+  third_party/minimp3/    CC0 MP3 decoder, vendored header
   Android.mk              ndk-build (armeabi-v7a + arm64-v8a)
   Application.mk
   CMakeLists.txt          NDK CMake alternative
 docs/INSTALL.md           install paths, config format, supported versions
+docs/SA_200_HOOKS.md      symbol table, gates, on-device checklist
 ```
 
 ## Build

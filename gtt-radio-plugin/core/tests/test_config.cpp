@@ -179,4 +179,43 @@ void AddConfigTests(gtttest::Suite* suite) {
     CHECK_EQ(loaded.station_name, config.station_name);
     CHECK_EQ(loaded.folder, config.folder);
   });
+
+  suite->Add("config/audio backend and hook flags round-trip", []() {
+    gtttest::TempDir dir("config-backend");
+    const auto path = dir.path() / "gtt_radio.ini";
+    StationConfig config;
+    config.audio_backend = "opensl";
+    config.hooks_enabled = false;
+    config.mute_game_radio = false;
+    config.follow_game_volume = false;
+    std::string error;
+    CHECK(SaveConfigFile(path.string(), config, &error));
+
+    StationConfig loaded;
+    CHECK(LoadConfigFile(path.string(), &loaded, nullptr, &error));
+    CHECK_EQ(loaded.audio_backend, std::string("opensl"));
+    CHECK_EQ(loaded.hooks_enabled, false);
+    CHECK_EQ(loaded.mute_game_radio, false);
+    CHECK_EQ(loaded.follow_game_volume, false);
+  });
+
+  suite->Add("config/unknown backend falls back to auto with a warning", []() {
+    gtttest::TempDir dir("config-backend-bad");
+    const auto path = dir.path() / "gtt_radio.ini";
+    std::string error;
+    gtttest::WriteFile(path, "[playback]\nbackend=ffmpeg\n");
+    std::vector<std::string> warnings;
+    StationConfig loaded;
+    CHECK(LoadConfigFile(path.string(), &loaded, &warnings, &error));
+    CHECK_EQ(loaded.audio_backend, std::string("auto"));
+    CHECK_EQ(warnings.size(), static_cast<std::size_t>(1));
+  });
+
+  suite->Add("config/hook flags default to enabled", []() {
+    StationConfig defaults;
+    CHECK_EQ(defaults.hooks_enabled, true);
+    CHECK_EQ(defaults.mute_game_radio, true);
+    CHECK_EQ(defaults.follow_game_volume, true);
+    CHECK_EQ(defaults.audio_backend, std::string("auto"));
+  });
 }
