@@ -1,0 +1,115 @@
+/*
+ * GTTDroid - gtt-core
+ * Copyright (C) 2026 GTTDroid contributors
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+#ifndef GTT_OSW_H
+#define GTT_OSW_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "gtt/gtt.h"
+#include "gtt/gtt_error.h"
+#include "gtt/gtt_io.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/*
+ * GTA: San Andreas Mobile audio archives: <name>.osw plus <name>.osw.idx.
+ * See docs/OSW_FORMAT.md for the byte-level layout.
+ *
+ * Two on-disk layouts exist and both are read:
+ *   - CONCATENATED: the .osw is the raw audio blobs back to back;
+ *   - STORE_ZIP:    the .osw is a ZIP archive with STORE entries, the .idx
+ *                   offsets point at the entry payloads.
+ * Packing always writes the concatenated layout (what oswtool produces).
+ */
+
+typedef enum gtt_osw_layout {
+    GTT_OSW_LAYOUT_UNKNOWN = 0,
+    GTT_OSW_LAYOUT_CONCATENATED = 1,
+    GTT_OSW_LAYOUT_STORE_ZIP = 2
+} gtt_osw_layout;
+
+typedef struct gtt_osw gtt_osw;
+
+typedef struct gtt_osw_entry {
+    const char *name; /* NUL-terminated, owned by gtt_osw */
+    uint64_t offset;  /* payload offset inside the .osw */
+    uint32_t size;    /* payload size in bytes */
+    uint32_t crc32;   /* valid only when has_crc is non-zero */
+    int has_crc;      /* STORE_ZIP archives carry a CRC per entry */
+} gtt_osw_entry;
+
+/*
+ * Opens an archive. Both streams stay owned by the caller and must outlive the
+ * handle. osw must be readable and seekable; idx must be readable.
+ */
+gtt_status gtt_osw_open(gtt_stream *osw, gtt_stream *idx, gtt_osw **out,
+                        gtt_error *err);
+void gtt_osw_close(gtt_osw *osw);
+
+gtt_osw_layout gtt_osw_layout_of(const gtt_osw *osw);
+
+/* File count stored in the .idx header (informational; the entry list wins). */
+uint32_t gtt_osw_declared_count(const gtt_osw *osw);
+
+size_t gtt_osw_count(const gtt_osw *osw);
+const gtt_osw_entry *gtt_osw_entry_at(const gtt_osw *osw, size_t index);
+const gtt_osw_entry *gtt_osw_find(const gtt_osw *osw, const char *name);
+
+/* Streams one entry to out; verifies the CRC when the archive provides one. */
+gtt_status gtt_osw_extract(gtt_osw *osw, const gtt_osw_entry *entry,
+                           gtt_stream *out, gtt_error *err);
+
+typedef struct gtt_osw_pack_options {
+    /*
+     * 1 (default): only pack sound_* / track_* files, like oswtool does; the
+     * game rejects archives with unexpected names.
+     */
+    int game_file_filter;
+    int allow_mp3; /* default 1 */
+    int allow_wav; /* default 1 */
+    uint32_t buffer_size; /* 0 -> GTT_DEFAULT_BUFFER_SIZE */
+    gtt_log_fn log;
+    void *log_user;
+} gtt_osw_pack_options;
+
+void gtt_osw_pack_options_init(gtt_osw_pack_options *opts);
+
+/*
+ * Packs every audio file below src_dir into osw_out + idx_out (both empty,
+ * writable streams). Files are visited in byte-wise sorted relative-path
+ * order, so the output is reproducible. The .idx count field is patched at the
+ * end, so a failure leaves a detectable (count 0) archive. A buffer_size of 0
+ * selects GTT_DEFAULT_BUFFER_SIZE.
+ */
+gtt_status gtt_osw_pack_dir(const char *src_dir, gtt_stream *osw_out,
+                            gtt_stream *idx_out,
+                            const gtt_osw_pack_options *opts, gtt_error *err);
+
+typedef struct gtt_osw_unpack_options {
+    int overwrite; /* default 0: existing files yield GTT_ERR_EXISTS */
+    gtt_log_fn log;
+    void *log_user;
+} gtt_osw_unpack_options;
+
+void gtt_osw_unpack_options_init(gtt_osw_unpack_options *opts);
+
+/*
+ * Writes every entry below dst_dir. Entry names are validated (no absolute
+ * paths, no "..", no drive letters, no backslashes) to prevent zip-slip.
+ */
+gtt_status gtt_osw_unpack(gtt_osw *osw, const char *dst_dir,
+                          const gtt_osw_unpack_options *opts, gtt_error *err);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* GTT_OSW_H */

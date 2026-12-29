@@ -1,0 +1,492 @@
+/*
+ * GTTDroid - gtt-core
+ * Copyright (C) 2026 GTTDroid contributors
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
+ * gtt-cli: thin command-line front end used for local testing. It only wires
+ * gtt-core calls together; all real work happens inside the library.
+ */
+
+#include <cinttypes>
+#include <cstdlib>
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+#include "gtt/gtt.h"
+#include "gtt/gtt_crc32.h"
+#include "gtt/gtt_error.h"
+#include "gtt/gtt_file.h"
+#include "gtt/gtt_io.h"
+#include "gtt/gtt_osw.h"
+#include "gtt/gtt_zip.h"
+
+namespace {
+
+constexpr int kExitOk = 0;
+constexpr int kExitUsage = 1;
+constexpr int kExitFailure = 2;
+
+void print_usage() {
+    std::printf(
+        "gtt-cli %s - GTTDroid command line tools\n"
+        "\n"
+        "Usage:\n"
+        "  gtt-cli zip list <archive>\n"
+        "  gtt-cli zip extract <archive> <entry> <output-file>\n"
+        "  gtt-cli zip replace <archive> <entry> <input-file>\n"
+        "  gtt-cli zip compact <archive> <output-archive>\n"
+        "  gtt-cli osw info <archive.osw> <archive.osw.idx>\n"
+        "  gtt-cli osw list <archive.osw> <archive.osw.idx>\n"
+        "  gtt-cli osw pack [--all] [--no-mp3] [--no-wav] <src-dir> "
+        "<out.osw>\n"
+        "  gtt-cli osw unpack [--force] <archive.osw> <archive.osw.idx> "
+        "<out-dir>\n"
+        "  gtt-cli crc32 <file>\n",
+        gtt_version_string());
+}
+
+int fail(const std::string &what, gtt_status st, const gtt_error &err) {
+    std::fprintf(stderr, "error: %s: %s (%s)\n", what.c_str(),
+                 err.message[0] != '\0' ? err.message
+                                        : gtt_status_message(st),
+                 gtt_status_name(st));
+    return kExitFailure;
+}
+
+const char *method_name(uint16_t method) {
+    switch (method) {
+        case GTT_ZIP_METHOD_STORE:
+            return "store";
+        case GTT_ZIP_METHOD_DEFLATE:
+            return "deflate";
+        default:
+            return "other";
+    }
+}
+
+void log_to_stderr(void *, gtt_log_level level, const char *message) {
+    const char *tag = "info";
+    if (level == GTT_LOG_DEBUG && std::getenv("GTT_CLI_DEBUG") == nullptr) {
+        return;
+    }
+    if (level == GTT_LOG_WARNING) {
+        tag = "warning";
+    } else if (level == GTT_LOG_ERROR) {
+        tag = "error";
+    } else if (level == GTT_LOG_DEBUG) {
+        tag = "debug";
+    }
+    std::fprintf(stderr, "%s: %s\n", tag, message);
+}
+
+int cmd_zip_list(const char *path) {
+    gtt_stream *stream = nullptr;
+    gtt_zip *zip = nullptr;
+    gtt_error err{};
+    gtt_status st = gtt_file_stream_open(path, GTT_OPEN_READ, &stream, &err);
+    if (st != GTT_OK) {
+        return fail(path, st, err);
+    }
+    st = gtt_zip_open(stream, 0, &zip, &err);
+    if (st != GTT_OK) {
+        gtt_stream_close(stream);
+        return fail(path, st, err);
+    }
+    std::printf("%-8s %-8s %10s %10s %10s  %s\n", "index", "method",
+                "size", "crc32", "offset", "name");
+    for (size_t i = 0; i < gtt_zip_count(zip); ++i) {
+        const gtt_zip_entry *e = gtt_zip_entry_at(zip, i);
+        std::printf("%-8zu %-8s %10" PRIu32 " %10" PRIX32 " %10" PRIu64
+                    "  %s\n",
+                    i, method_name(e->method), e->compressed_size, e->crc32,
+                    e->data_offset, e->name);
+    }
+    gtt_zip_close(zip);
+    gtt_stream_close(stream);
+    return kExitOk;
+}
+
+int cmd_zip_extract(const char *path, const char *entry, const char *out_path) {
+    gtt_stream *stream = nullptr;
+    gtt_stream *out = nullptr;
+    gtt_zip *zip = nullptr;
+    gtt_error err{};
+    gtt_status st = gtt_file_stream_open(path, GTT_OPEN_READ, &stream, &err);
+    if (st != GTT_OK) {
+        return fail(path, st, err);
+    }
+    st = gtt_zip_open(stream, 0, &zip, &err);
+    if (st == GTT_OK) {
+        st = gtt_file_stream_open(out_path, GTT_OPEN_WRITE_TRUNCATE, &out, &err);
+    }
+    if (st == GTT_OK) {
+        st = gtt_zip_extract(zip, entry, out, &err);
+    }
+    if (out != nullptr) {
+        gtt_stream_close(out);
+    }
+    gtt_zip_close(zip);
+    gtt_stream_close(stream);
+    if (st != GTT_OK) {
+        return fail(entry, st, err);
+    }
+    std::printf("extracted %s -> %s\n", entry, out_path);
+    return kExitOk;
+}
+
+int cmd_zip_replace(const char *path, const char *entry,
+                    const char *input_path) {
+    gtt_stream *stream = nullptr;
+    gtt_stream *input = nullptr;
+    gtt_zip *zip = nullptr;
+    gtt_error err{};
+    int64_t size = 0;
+    gtt_status st = gtt_file_size(input_path, &size, &err);
+    if (st == GTT_OK) {
+        st = gtt_file_stream_open(path, GTT_OPEN_READ_WRITE, &stream, &err);
+    }
+    if (st == GTT_OK) {
+        st = gtt_zip_open(stream, 1, &zip, &err);
+    }
+    if (st == GTT_OK) {
+        st = gtt_file_stream_open(input_path, GTT_OPEN_READ, &input, &err);
+    }
+    if (st == GTT_OK) {
+        st = gtt_zip_replace(zip, entry, input, size, &err);
+    }
+    if (input != nullptr) {
+        gtt_stream_close(input);
+    }
+    gtt_zip_close(zip);
+    if (stream != nullptr) {
+        gtt_stream_close(stream);
+    }
+    if (st != GTT_OK) {
+        return fail(entry, st, err);
+    }
+    std::printf("replaced %s with %s (%" PRId64 " bytes)\n", entry, input_path,
+                size);
+    return kExitOk;
+}
+
+int cmd_zip_compact(const char *path, const char *out_path) {
+    gtt_stream *stream = nullptr;
+    gtt_stream *out = nullptr;
+    gtt_zip *zip = nullptr;
+    gtt_error err{};
+    gtt_status st = gtt_file_stream_open(path, GTT_OPEN_READ, &stream, &err);
+    if (st == GTT_OK) {
+        st = gtt_zip_open(stream, 0, &zip, &err);
+    }
+    if (st == GTT_OK) {
+        st = gtt_file_stream_open(out_path, GTT_OPEN_WRITE_TRUNCATE, &out, &err);
+    }
+    if (st == GTT_OK) {
+        st = gtt_zip_compact(zip, out, &err);
+    }
+    if (out != nullptr) {
+        gtt_stream_close(out);
+    }
+    gtt_zip_close(zip);
+    if (stream != nullptr) {
+        gtt_stream_close(stream);
+    }
+    if (st != GTT_OK) {
+        return fail(path, st, err);
+    }
+    int64_t size = 0;
+    gtt_file_size(out_path, &size, nullptr);
+    std::printf("compacted %s -> %s (%" PRId64 " bytes)\n", path, out_path,
+                size);
+    return kExitOk;
+}
+
+int cmd_osw_open(const char *osw_path, const char *idx_path, gtt_osw **out,
+                 gtt_stream **osw_stream, gtt_stream **idx_stream,
+                 gtt_error *err) {
+    gtt_status st =
+        gtt_file_stream_open(osw_path, GTT_OPEN_READ, osw_stream, err);
+    if (st != GTT_OK) {
+        return fail(osw_path, st, *err);
+    }
+    st = gtt_file_stream_open(idx_path, GTT_OPEN_READ, idx_stream, err);
+    if (st != GTT_OK) {
+        gtt_stream_close(*osw_stream);
+        *osw_stream = nullptr;
+        return fail(idx_path, st, *err);
+    }
+    st = gtt_osw_open(*osw_stream, *idx_stream, out, err);
+    if (st != GTT_OK) {
+        gtt_stream_close(*idx_stream);
+        gtt_stream_close(*osw_stream);
+        *idx_stream = nullptr;
+        *osw_stream = nullptr;
+        return fail(osw_path, st, *err);
+    }
+    return kExitOk;
+}
+
+int cmd_osw_info(const char *osw_path, const char *idx_path) {
+    gtt_stream *osw_stream = nullptr;
+    gtt_stream *idx_stream = nullptr;
+    gtt_osw *osw = nullptr;
+    gtt_error err{};
+    int rc = cmd_osw_open(osw_path, idx_path, &osw, &osw_stream, &idx_stream,
+                          &err);
+    if (rc != kExitOk) {
+        return rc;
+    }
+    const char *layout = "unknown";
+    if (gtt_osw_layout_of(osw) == GTT_OSW_LAYOUT_CONCATENATED) {
+        layout = "concatenated";
+    } else if (gtt_osw_layout_of(osw) == GTT_OSW_LAYOUT_STORE_ZIP) {
+        layout = "store-zip";
+    }
+    int64_t size = 0;
+    gtt_stream_size(osw_stream, &size);
+    std::printf("archive:  %s\n", osw_path);
+    std::printf("layout:   %s\n", layout);
+    std::printf("size:     %" PRId64 " bytes\n", size);
+    std::printf("declared: %" PRIu32 " entries\n", gtt_osw_declared_count(osw));
+    std::printf("parsed:   %zu entries\n", gtt_osw_count(osw));
+    gtt_osw_close(osw);
+    gtt_stream_close(idx_stream);
+    gtt_stream_close(osw_stream);
+    return kExitOk;
+}
+
+int cmd_osw_list(const char *osw_path, const char *idx_path) {
+    gtt_stream *osw_stream = nullptr;
+    gtt_stream *idx_stream = nullptr;
+    gtt_osw *osw = nullptr;
+    gtt_error err{};
+    int rc = cmd_osw_open(osw_path, idx_path, &osw, &osw_stream, &idx_stream,
+                          &err);
+    if (rc != kExitOk) {
+        return rc;
+    }
+    std::printf("%-8s %10s %10s %10s  %s\n", "index", "offset", "size",
+                "crc32", "name");
+    for (size_t i = 0; i < gtt_osw_count(osw); ++i) {
+        const gtt_osw_entry *e = gtt_osw_entry_at(osw, i);
+        if (e->has_crc) {
+            std::printf("%-8zu %10" PRIu64 " %10" PRIu32 " %10" PRIX32
+                        "  %s\n",
+                        i, e->offset, e->size, e->crc32, e->name);
+        } else {
+            std::printf("%-8zu %10" PRIu64 " %10" PRIu32 " %10s  %s\n", i,
+                        e->offset, e->size, "-", e->name);
+        }
+    }
+    gtt_osw_close(osw);
+    gtt_stream_close(idx_stream);
+    gtt_stream_close(osw_stream);
+    return kExitOk;
+}
+
+int cmd_osw_pack(int argc, char **argv) {
+    bool all = false;
+    bool no_mp3 = false;
+    bool no_wav = false;
+    int i = 0;
+    for (; i < argc; ++i) {
+        std::string arg = argv[i];
+        if (arg == "--all") {
+            all = true;
+        } else if (arg == "--no-mp3") {
+            no_mp3 = true;
+        } else if (arg == "--no-wav") {
+            no_wav = true;
+        } else if (!arg.empty() && arg[0] == '-') {
+            std::fprintf(stderr, "error: unknown option %s\n", arg.c_str());
+            return kExitUsage;
+        } else {
+            break;
+        }
+    }
+    if (argc - i != 2) {
+        std::fprintf(stderr,
+                     "error: osw pack needs <src-dir> and <out.osw>\n");
+        return kExitUsage;
+    }
+    const char *src = argv[i];
+    std::string osw_path = argv[i + 1];
+    std::string idx_path = osw_path + ".idx";
+
+    gtt_stream *osw_stream = nullptr;
+    gtt_stream *idx_stream = nullptr;
+    gtt_error err{};
+    gtt_osw_pack_options opts;
+    gtt_osw_pack_options_init(&opts);
+    opts.game_file_filter = all ? 0 : 1;
+    opts.allow_mp3 = !no_mp3;
+    opts.allow_wav = !no_wav;
+    opts.log = log_to_stderr;
+
+    gtt_status st = gtt_file_stream_open(osw_path.c_str(),
+                                         GTT_OPEN_WRITE_TRUNCATE, &osw_stream,
+                                         &err);
+    if (st == GTT_OK) {
+        st = gtt_file_stream_open(idx_path.c_str(), GTT_OPEN_WRITE_TRUNCATE,
+                                  &idx_stream, &err);
+    }
+    if (st == GTT_OK) {
+        st = gtt_osw_pack_dir(src, osw_stream, idx_stream, &opts, &err);
+    }
+    if (idx_stream != nullptr) {
+        gtt_stream_close(idx_stream);
+    }
+    if (osw_stream != nullptr) {
+        gtt_stream_close(osw_stream);
+    }
+    if (st != GTT_OK) {
+        return fail(src, st, err);
+    }
+    std::printf("packed %s -> %s (+ .idx)\n", src, osw_path.c_str());
+    return kExitOk;
+}
+
+int cmd_osw_unpack(int argc, char **argv) {
+    bool force = false;
+    int i = 0;
+    for (; i < argc; ++i) {
+        std::string arg = argv[i];
+        if (arg == "--force" || arg == "-f") {
+            force = true;
+        } else if (!arg.empty() && arg[0] == '-') {
+            std::fprintf(stderr, "error: unknown option %s\n", arg.c_str());
+            return kExitUsage;
+        } else {
+            break;
+        }
+    }
+    if (argc - i != 3) {
+        std::fprintf(
+            stderr,
+            "error: osw unpack needs <archive.osw> <archive.osw.idx> <out-dir>\n");
+        return kExitUsage;
+    }
+    gtt_stream *osw_stream = nullptr;
+    gtt_stream *idx_stream = nullptr;
+    gtt_osw *osw = nullptr;
+    gtt_error err{};
+    int rc = cmd_osw_open(argv[i], argv[i + 1], &osw, &osw_stream, &idx_stream,
+                          &err);
+    if (rc != kExitOk) {
+        return rc;
+    }
+    gtt_osw_unpack_options opts;
+    gtt_osw_unpack_options_init(&opts);
+    opts.overwrite = force ? 1 : 0;
+    opts.log = log_to_stderr;
+    gtt_status st = gtt_osw_unpack(osw, argv[i + 2], &opts, &err);
+    gtt_osw_close(osw);
+    gtt_stream_close(idx_stream);
+    gtt_stream_close(osw_stream);
+    if (st != GTT_OK) {
+        return fail(argv[i + 2], st, err);
+    }
+    std::printf("unpacked %s -> %s\n", argv[i], argv[i + 2]);
+    return kExitOk;
+}
+
+int cmd_crc32(const char *path) {
+    gtt_stream *stream = nullptr;
+    gtt_error err{};
+    gtt_status st = gtt_file_stream_open(path, GTT_OPEN_READ, &stream, &err);
+    if (st != GTT_OK) {
+        return fail(path, st, err);
+    }
+    unsigned char buffer[GTT_DEFAULT_BUFFER_SIZE];
+    uint32_t crc = GTT_CRC32_INIT;
+    uint64_t total = 0;
+    for (;;) {
+        size_t got = 0;
+        st = gtt_stream_read(stream, buffer, sizeof(buffer), &got);
+        if (st != GTT_OK) {
+            gtt_stream_close(stream);
+            return fail(path, st, err);
+        }
+        if (got == 0) {
+            break;
+        }
+        crc = gtt_crc32(crc, buffer, got);
+        total += got;
+    }
+    gtt_stream_close(stream);
+    std::printf("%08" PRIX32 "  %" PRIu64 "  %s\n", crc, total, path);
+    return kExitOk;
+}
+
+}  // namespace
+
+int main(int argc, char **argv) {
+    if (argc < 2) {
+        print_usage();
+        return kExitUsage;
+    }
+    std::string command = argv[1];
+    if (command == "-h" || command == "--help" || command == "help") {
+        print_usage();
+        return kExitOk;
+    }
+    if (command == "--version") {
+        std::printf("gtt-cli %s\n", gtt_version_string());
+        return kExitOk;
+    }
+    if (command == "crc32") {
+        if (argc != 3) {
+            std::fprintf(stderr, "error: crc32 needs exactly one file\n");
+            return kExitUsage;
+        }
+        return cmd_crc32(argv[2]);
+    }
+    if (command == "zip") {
+        if (argc < 3) {
+            print_usage();
+            return kExitUsage;
+        }
+        std::string sub = argv[2];
+        if (sub == "list" && argc == 4) {
+            return cmd_zip_list(argv[3]);
+        }
+        if (sub == "extract" && argc == 6) {
+            return cmd_zip_extract(argv[3], argv[4], argv[5]);
+        }
+        if (sub == "replace" && argc == 6) {
+            return cmd_zip_replace(argv[3], argv[4], argv[5]);
+        }
+        if (sub == "compact" && argc == 5) {
+            return cmd_zip_compact(argv[3], argv[4]);
+        }
+        print_usage();
+        return kExitUsage;
+    }
+    if (command == "osw") {
+        if (argc < 3) {
+            print_usage();
+            return kExitUsage;
+        }
+        std::string sub = argv[2];
+        if (sub == "info" && argc == 5) {
+            return cmd_osw_info(argv[3], argv[4]);
+        }
+        if (sub == "list" && argc == 5) {
+            return cmd_osw_list(argv[3], argv[4]);
+        }
+        if (sub == "pack") {
+            return cmd_osw_pack(argc - 3, argv + 3);
+        }
+        if (sub == "unpack") {
+            return cmd_osw_unpack(argc - 3, argv + 3);
+        }
+        print_usage();
+        return kExitUsage;
+    }
+    print_usage();
+    return kExitUsage;
+}
