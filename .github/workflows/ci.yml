@@ -4,10 +4,19 @@ on:
   push:
     branches: [main, master]
   pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NDK_VERSION: "27.2.12479018"
+  CMAKE_VERSION: "3.22.1"
 
 jobs:
-  build-and-test:
-    name: ${{ matrix.build_type }}
+  gtt-core:
+    name: gtt-core (${{ matrix.build_type }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -26,7 +35,7 @@ jobs:
         run: ctest --test-dir build --output-on-failure
 
   sanitizers:
-    name: asan+ubsan
+    name: gtt-core (asan+ubsan)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -45,8 +54,8 @@ jobs:
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: ctest --test-dir build --output-on-failure
 
-  radio-plugin:
-    name: radio-plugin (host tests + AML .so)
+  gtt-radio-plugin-aml:
+    name: gtt-radio-plugin-aml (host tests + AML .so)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -70,20 +79,24 @@ jobs:
       - name: Install NDK
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-            --install "ndk;27.2.12479018"
-      - name: Cross-compile AML plugin
+            --install "ndk;${{ env.NDK_VERSION }}" > /dev/null
+      - name: Cross-compile AML plugin (armeabi-v7a + arm64-v8a)
         run: |
           cd gtt-radio-plugin/aml
-          "$ANDROID_HOME/ndk/27.2.12479018/ndk-build" \
+          "$ANDROID_HOME/ndk/${{ env.NDK_VERSION }}/ndk-build" \
             NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=Android.mk \
             NDK_APPLICATION_MK=Application.mk -j"$(nproc)"
-      - name: Show plugin sizes
-        run: ls -l gtt-radio-plugin/aml/libs/*/*.so
+      - name: Verify both ABIs
+        run: |
+          test -f gtt-radio-plugin/aml/libs/armeabi-v7a/libgttradio.so
+          test -f gtt-radio-plugin/aml/libs/arm64-v8a/libgttradio64.so
+          ls -l gtt-radio-plugin/aml/libs/*/*.so
       - name: Upload AML plugin
         uses: actions/upload-artifact@v4
         with:
-          name: gtt-radio-plugin-aml
+          name: gtt-radio-plugin-aml-so
           path: gtt-radio-plugin/aml/libs/*/*.so
+          retention-days: 30
           if-no-files-found: error
 
   app-android:
@@ -91,23 +104,59 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "21"
-      - uses: android-actions/setup-android@v3
-      - name: Install NDK
+          java-version: "17"
+      - name: Set up Gradle (dependency and build cache)
+        uses: gradle/actions/setup-gradle@v4
+      - name: Install NDK and CMake
         run: |
-          yes | sdkmanager --install "ndk;27.2.12479018" > /dev/null
-      - name: Unit tests
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then SDKMANAGER="$(command -v sdkmanager)"; fi
+          yes | "$SDKMANAGER" --install \
+            "ndk;${{ env.NDK_VERSION }}" "cmake;${{ env.CMAKE_VERSION }}" > /dev/null
+          echo "NDK:   $(ls "$ANDROID_HOME/ndk")"
+          echo "CMake: $(ls "$ANDROID_HOME/cmake")"
+      - name: Unit tests and debug APK
         working-directory: app-android
-        run: ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest
-      - name: Build debug APK
-        working-directory: app-android
-        run: ./gradlew --no-daemon :app:assembleDebug
+        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest assembleDebug
+      - name: Verify APK contains both ABIs
+        run: |
+          APK=app-android/app/build/outputs/apk/debug/app-debug.apk
+          test -f "$APK"
+          for abi in armeabi-v7a arm64-v8a; do
+            unzip -l "$APK" | grep -q "lib/$abi/libgttdroid.so"
+            echo "found lib/$abi/libgttdroid.so"
+          done
+      - name: Write build summary
+        run: |
+          APK=app-android/app/build/outputs/apk/debug/app-debug.apk
+          AAPT2="$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)"
+          BADGING="$("$AAPT2" dump badging "$APK")"
+          MIN_SDK="$(printf '%s\n' "$BADGING" | sed -n "s/^minSdkVersion:'\(.*\)'/\1/p")"
+          TARGET_SDK="$(printf '%s\n' "$BADGING" | sed -n "s/^targetSdkVersion:'\(.*\)'/\1/p")"
+          ABIS="$(unzip -l "$APK" | grep -o 'lib/[^/]*/libgttdroid.so' | cut -d/ -f2 | sort -u | paste -sd ',' - | sed 's/,/, /g')"
+          BYTES="$(stat -c%s "$APK")"
+          SIZE_MB="$(python3 -c "print(f'{$BYTES / 1048576:.2f}')")"
+          {
+            echo "## GTTDroid debug APK"
+            echo ""
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| APK | \`$(basename "$APK")\` |"
+            echo "| Size | ${SIZE_MB} MB (${BYTES} bytes) |"
+            echo "| ABIs | ${ABIS} |"
+            echo "| minSdk | ${MIN_SDK} |"
+            echo "| targetSdk | ${TARGET_SDK} |"
+            echo "| Commit | \`${GITHUB_SHA::7}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat "$GITHUB_STEP_SUMMARY"
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: gttdroid-app-debug
+          name: GTTDroid-debug-apk
           path: app-android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
           if-no-files-found: error
