@@ -44,3 +44,44 @@ jobs:
           ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: ctest --test-dir build --output-on-failure
+
+  radio-plugin:
+    name: radio-plugin (host tests + AML .so)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure host tests
+        run: cmake -S gtt-radio-plugin -B build-radio -DCMAKE_BUILD_TYPE=Release
+      - name: Build host tests
+        run: cmake --build build-radio -j"$(nproc)"
+      - name: Test host library
+        run: ctest --test-dir build-radio --output-on-failure
+      - name: Configure sanitizer build
+        run: >
+          cmake -S gtt-radio-plugin -B build-radio-asan -DCMAKE_BUILD_TYPE=Debug
+          -DGTT_RADIO_SANITIZE=ON
+      - name: Build sanitizer tests
+        run: cmake --build build-radio-asan -j"$(nproc)"
+      - name: Test with ASan/UBSan
+        env:
+          ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: ctest --test-dir build-radio-asan --output-on-failure
+      - name: Install NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            --install "ndk;27.2.12479018"
+      - name: Cross-compile AML plugin
+        run: |
+          cd gtt-radio-plugin/aml
+          "$ANDROID_HOME/ndk/27.2.12479018/ndk-build" \
+            NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=Android.mk \
+            NDK_APPLICATION_MK=Application.mk -j"$(nproc)"
+      - name: Show plugin sizes
+        run: ls -l gtt-radio-plugin/aml/libs/*/*.so
+      - name: Upload AML plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: gtt-radio-plugin-aml
+          path: gtt-radio-plugin/aml/libs/*/*.so
+          if-no-files-found: error

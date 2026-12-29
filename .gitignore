@@ -25,3 +25,6 @@ __pycache__/
 *.osw.idx
 *.swf
 .openhands/
+gtt-radio-plugin/aml/libs/
+gtt-radio-plugin/aml/obj/
+gtt-radio-plugin/aml/.cxx/
