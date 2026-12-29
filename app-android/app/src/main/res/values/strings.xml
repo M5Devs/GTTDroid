@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  GTTDroid - app-android
+  Copyright (C) 2026 GTTDroid contributors
+  SPDX-License-Identifier: GPL-3.0-or-later
+-->
+<resources>
+    <string name="app_name">GTTDroid</string>
+
+    <string name="nav_home">Home</string>
+    <string name="nav_studio">Radio Studio</string>
+    <string name="nav_custom">Custom Radio</string>
+    <string name="nav_obb">OBB Patcher</string>
+    <string name="nav_about">About</string>
+
+    <string name="home_subtitle">Grand Theft Toolkit for Android</string>
+    <string name="home_game">Game installation</string>
+    <string name="home_data_dir">Data folder</string>
+    <string name="home_obb_dir">OBB folder</string>
+    <string name="home_mods_dir">Mods folder</string>
+    <string name="home_missing">not found</string>
+    <string name="home_game_found">game found</string>
+    <string name="home_game_missing">game not found</string>
+    <string name="home_plugin_installed">plugin installed</string>
+    <string name="home_plugin_missing">plugin missing</string>
+    <string name="home_obb_files">%1$d OBB files</string>
+    <string name="home_storage">Storage</string>
+    <string name="home_free">Free space</string>
+    <string name="home_total">Total space</string>
+    <string name="home_low_storage">Less than 512 MB free. Packing and compacting need working space.</string>
+    <string name="home_shizuku">Shizuku (Android 11+)</string>
+    <string name="home_shizuku_not_needed">Not needed on this device (Android %1$d): direct file access is used for Android/data.</string>
+    <string name="home_shizuku_needed">Android 11 and newer block direct access to Android/data. Shizuku is the lightweight way to write there without root.</string>
+    <string name="home_shizuku_install">Install Shizuku</string>
+    <string name="home_watch_video">Watch setup video</string>
+    <string name="home_shizuku_start">Shizuku is installed but its service is not running. Start it, then come back.</string>
+    <string name="home_shizuku_open">Open Shizuku</string>
+    <string name="home_shizuku_grant_hint">Grant this app access in Shizuku so it can write the radio config into the game folder.</string>
+    <string name="home_shizuku_grant">Grant access</string>
+    <string name="home_shizuku_ready">Shizuku ready</string>
+    <string name="home_quick_actions">Quick actions</string>
+    <string name="home_flow">Pack a folder into .osw + .osw.idx</string>
+    <string name="home_custom_hint">Configure the in-game folder radio station</string>
+    <string name="home_obb_hint">Replace files inside an OBB without repacking</string>
+    <string name="home_package">Target package: %1$s</string>
+    <string name="home_refresh">Refresh</string>
+    <string name="home_no_assets">GTTDroid ships no game assets. Use your own legally obtained copy of GTA: San Andreas.</string>
+
+    <string name="studio_title">Radio Studio</string>
+    <string name="studio_subtitle">Turn a folder of MP3/WAV files into a .osw + .osw.idx pair.</string>
+    <string name="studio_source">Source folder</string>
+    <string name="studio_path_label">Folder path</string>
+    <string name="studio_pick_folder">Pick folder (SAF)</string>
+    <string name="studio_scan">Scan</string>
+    <string name="studio_import_hint">SAF folders are copied to a temporary working copy; a direct path scans in place.</string>
+    <string name="studio_track_count">%1$d tracks</string>
+    <string name="studio_no_tracks">No .mp3/.wav/.ogg files found in this folder.</string>
+    <string name="studio_warnings">Warnings</string>
+    <string name="studio_output">Output</string>
+    <string name="studio_pack">Pack .osw + .osw.idx</string>
+    <string name="studio_osw">.osw file</string>
+    <string name="studio_idx">.idx file</string>
+    <string name="studio_packed">Packed</string>
+    <string name="studio_packed_value">%1$d files, %2$s</string>
+    <string name="studio_export">Export to folder</string>
+    <string name="studio_restore">Restore backup</string>
+    <string name="studio_backup_hint">The previous archive is kept as .bak before overwriting.</string>
+    <string name="common_cancel">Cancel</string>
+    <string name="common_working">Working…</string>
+
+    <string name="issue_not_audio">not audio</string>
+    <string name="issue_stereo">stereo</string>
+    <string name="issue_id3">ID3 tag</string>
+    <string name="issue_no_frame">no MP3 frame</string>
+    <string name="issue_vbr">VBR</string>
+    <string name="issue_wav_name">WAV not sound_*</string>
+
+    <string name="custom_title">Custom Radio</string>
+    <string name="custom_subtitle">Station name, folder, icon and volume for the AML plugin.</string>
+    <string name="custom_station">Station</string>
+    <string name="custom_station_name">Station name</string>
+    <string name="custom_folder">Music folder (game-readable path)</string>
+    <string name="custom_import_folder">Import folder to /sdcard/Music</string>
+    <string name="custom_path_hint">The game must be able to read this path, e.g. /sdcard/Music/Mahraganat.</string>
+    <string name="custom_icon">Station icon</string>
+    <string name="custom_pick_icon">Pick image</string>
+    <string name="custom_icon_path">Icon path</string>
+    <string name="custom_playback">Playback</string>
+    <string name="custom_volume">Volume: %1$d%%</string>
+    <string name="custom_shuffle">Shuffle</string>
+    <string name="custom_recursive">Include sub-folders</string>
+    <string name="custom_enabled">Enabled</string>
+    <string name="custom_autostart">Start automatically in game</string>
+    <string name="custom_mode">Mode</string>
+    <string name="custom_mode_custom">Custom folder</string>
+    <string name="custom_mode_replace">Replace vanilla station</string>
+    <string name="custom_mode_hint">Replace needs verified game hooks and is not active yet; it behaves like Custom folder.</string>
+    <string name="custom_install">Install</string>
+    <string name="custom_save">Save gtt_radio.ini</string>
+    <string name="custom_install_game">Install to game</string>
+    <string name="custom_install_shizuku">Install with Shizuku</string>
+    <string name="custom_export">Export gtt_radio.ini</string>
+    <string name="custom_local_file">Local file</string>
+
+    <string name="obb_title">OBB Patcher</string>
+    <string name="obb_subtitle">Replace STORE entries in place, or compact an OBB into a new file.</string>
+    <string name="obb_warn_backup">Keep a backup copy of the OBB before patching. A wrong edit can break the game.</string>
+    <string name="obb_archive">Archive</string>
+    <string name="obb_file">File</string>
+    <string name="obb_no_archive">no archive selected</string>
+    <string name="obb_pick">Pick OBB</string>
+    <string name="obb_result">Result</string>
+    <string name="obb_entry_count">%1$d entries</string>
+    <string name="obb_replace">Replace entry</string>
+    <string name="obb_extract">Extract entry</string>
+    <string name="obb_compact">Compact to new file</string>
+    <string name="obb_store">STORE</string>
+    <string name="obb_deflated">deflated (unsupported)</string>
+    <string name="obb_encrypted">encrypted</string>
+
+    <string name="about_title">About GTTDroid</string>
+    <string name="about_build">Build</string>
+    <string name="about_version">App version</string>
+    <string name="about_engine">Engine</string>
+    <string name="about_license">License</string>
+    <string name="about_license_title">License</string>
+    <string name="about_license_body">GTTDroid is free software under the GNU GPL v3 or later. It contains no game assets and is not affiliated with Rockstar Games.</string>
+    <string name="about_links">Links</string>
+    <string name="about_source">Source code</string>
+    <string name="about_coffee">Buy me a coffee</string>
+    <string name="about_shizuku">Shizuku</string>
+    <string name="about_aml">AndroidModLoader</string>
+    <string name="studio_changes">%1$d new, %2$d removed, %3$d modified</string>
+    <string name="studio_changes_baseline">First sync: %1$d tracks ready to pack</string>
+    <string name="studio_update_radio">Scan &amp; Update Radio</string>
+    <string name="studio_up_to_date">Radio is up to date</string>
+    <string name="custom_playback_mode">Playback mode</string>
+    <string name="custom_mode_random">Random</string>
+    <string name="custom_mode_sequential">Sequential</string>
+    <string name="custom_mode_radio">Radio</string>
+    <string name="custom_playback_hint">Random reshuffles every cycle, Sequential keeps file order, Radio joins mid-playlist like a live station.</string>
+</resources>

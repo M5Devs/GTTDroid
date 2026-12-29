@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  GTTDroid - app-android
+  Copyright (C) 2026 GTTDroid contributors
+  SPDX-License-Identifier: GPL-3.0-or-later
+-->
+<resources>
+    <string name="app_name">GTTDroid</string>
+
+    <string name="nav_home">الرئيسية</string>
+    <string name="nav_studio">استوديو الراديو</string>
+    <string name="nav_custom">راديو مخصص</string>
+    <string name="nav_obb">معدّل OBB</string>
+    <string name="nav_about">حول</string>
+
+    <string name="home_subtitle">صندوق أدوات Grand Theft لأندرويد</string>
+    <string name="home_game">تثبيت اللعبة</string>
+    <string name="home_data_dir">مجلد البيانات</string>
+    <string name="home_obb_dir">مجلد OBB</string>
+    <string name="home_mods_dir">مجلد الإضافات</string>
+    <string name="home_missing">غير موجود</string>
+    <string name="home_game_found">اللعبة موجودة</string>
+    <string name="home_game_missing">اللعبة غير موجودة</string>
+    <string name="home_plugin_installed">الإضافة مثبتة</string>
+    <string name="home_plugin_missing">الإضافة غير مثبتة</string>
+    <string name="home_obb_files">%1$d ملفات OBB</string>
+    <string name="home_storage">التخزين</string>
+    <string name="home_free">المساحة الحرة</string>
+    <string name="home_total">المساحة الكلية</string>
+    <string name="home_low_storage">أقل من 512 ميغابايت حرة. التجميع والضغط يحتاجان مساحة عمل.</string>
+    <string name="home_shizuku">Shizuku (أندرويد 11+)</string>
+    <string name="home_shizuku_not_needed">لا حاجة إليه على هذا الجهاز (أندرويد %1$d): الوصول المباشر إلى Android/data متاح.</string>
+    <string name="home_shizuku_needed">أندرويد 11 وما بعده يمنع الوصول المباشر إلى Android/data. Shizuku طريقة خفيفة للكتابة هناك بدون روت.</string>
+    <string name="home_shizuku_install">تثبيت Shizuku</string>
+    <string name="home_watch_video">شاهد فيديو الإعداد</string>
+    <string name="home_shizuku_start">Shizuku مثبت لكن خدمته لا تعمل. شغّلها ثم عُد.</string>
+    <string name="home_shizuku_open">فتح Shizuku</string>
+    <string name="home_shizuku_grant_hint">امنح هذا التطبيق الصلاحية في Shizuku ليكتب إعدادات الراديو في مجلد اللعبة.</string>
+    <string name="home_shizuku_grant">منح الصلاحية</string>
+    <string name="home_shizuku_ready">Shizuku جاهز</string>
+    <string name="home_quick_actions">إجراءات سريعة</string>
+    <string name="home_flow">حوّل مجلدًا إلى ‎.osw‎ + ‎.osw.idx‎</string>
+    <string name="home_custom_hint">اضبط محطة الراديو من مجلد داخل اللعبة</string>
+    <string name="home_obb_hint">استبدل ملفات داخل OBB دون إعادة تجميع</string>
+    <string name="home_package">حزمة الهدف: %1$s</string>
+    <string name="home_refresh">تحديث</string>
+    <string name="home_no_assets">لا يحتوي GTTDroid على أي أصول من اللعبة. استخدم نسختك القانونية من GTA: San Andreas.</string>
+
+    <string name="studio_title">استوديو الراديو</string>
+    <string name="studio_subtitle">حوّل مجلد ملفات MP3/WAV إلى زوج ‎.osw‎ + ‎.osw.idx‎.</string>
+    <string name="studio_source">مجلد المصدر</string>
+    <string name="studio_path_label">مسار المجلد</string>
+    <string name="studio_pick_folder">اختر مجلدًا (SAF)</string>
+    <string name="studio_scan">فحص</string>
+    <string name="studio_import_hint">تُنسخ مجلدات SAF إلى نسخة عمل مؤقتة؛ المسار المباشر يُفحص في مكانه.</string>
+    <string name="studio_track_count">%1$d مقطوعات</string>
+    <string name="studio_no_tracks">لا توجد ملفات ‎.mp3/.wav/.ogg‎ في هذا المجلد.</string>
+    <string name="studio_warnings">تحذيرات</string>
+    <string name="studio_output">الناتج</string>
+    <string name="studio_pack">تجميع ‎.osw‎ + ‎.osw.idx‎</string>
+    <string name="studio_osw">ملف ‎.osw‎</string>
+    <string name="studio_idx">ملف ‎.idx‎</string>
+    <string name="studio_packed">تم التجميع</string>
+    <string name="studio_packed_value">%1$d ملفات، %2$s</string>
+    <string name="studio_export">تصدير إلى مجلد</string>
+    <string name="studio_restore">استعادة النسخة الاحتياطية</string>
+    <string name="studio_backup_hint">يُحفظ الأرشيف السابق بامتداد ‎.bak‎ قبل الاستبدال.</string>
+    <string name="common_cancel">إلغاء</string>
+    <string name="common_working">جارٍ العمل…</string>
+
+    <string name="issue_not_audio">ليس صوتًا</string>
+    <string name="issue_stereo">ستيريو</string>
+    <string name="issue_id3">وسم ID3</string>
+    <string name="issue_no_frame">لا إطار MP3</string>
+    <string name="issue_vbr">VBR</string>
+    <string name="issue_wav_name">WAV ليس sound_*</string>
+
+    <string name="custom_title">راديو مخصص</string>
+    <string name="custom_subtitle">اسم المحطة والمجلد والأيقونة ومستوى الصوت لإضافة AML.</string>
+    <string name="custom_station">المحطة</string>
+    <string name="custom_station_name">اسم المحطة</string>
+    <string name="custom_folder">مجلد الموسيقى (مسار تقرأه اللعبة)</string>
+    <string name="custom_import_folder">استيراد مجلد إلى ‎/sdcard/Music‎</string>
+    <string name="custom_path_hint">يجب أن تستطيع اللعبة قراءة هذا المسار، مثل ‎/sdcard/Music/Mahraganat‎.</string>
+    <string name="custom_icon">أيقونة المحطة</string>
+    <string name="custom_pick_icon">اختر صورة</string>
+    <string name="custom_icon_path">مسار الأيقونة</string>
+    <string name="custom_playback">التشغيل</string>
+    <string name="custom_volume">الصوت: %1$d%%</string>
+    <string name="custom_shuffle">عشوائي</string>
+    <string name="custom_recursive">تضمين المجلدات الفرعية</string>
+    <string name="custom_enabled">مُفعّل</string>
+    <string name="custom_autostart">البدء تلقائيًا في اللعبة</string>
+    <string name="custom_mode">الوضع</string>
+    <string name="custom_mode_custom">مجلد مخصص</string>
+    <string name="custom_mode_replace">استبدال محطة أصلية</string>
+    <string name="custom_mode_hint">الاستبدال يحتاج خطافات لعبة موثّقة ولم يُفعّل بعد؛ يعمل كمجرد مجلد مخصص.</string>
+    <string name="custom_install">التثبيت</string>
+    <string name="custom_save">حفظ gtt_radio.ini</string>
+    <string name="custom_install_game">تثبيت في اللعبة</string>
+    <string name="custom_install_shizuku">تثبيت عبر Shizuku</string>
+    <string name="custom_export">تصدير gtt_radio.ini</string>
+    <string name="custom_local_file">الملف المحلي</string>
+
+    <string name="obb_title">معدّل OBB</string>
+    <string name="obb_subtitle">استبدل مدخلات STORE في مكانها أو اضغط OBB في ملف جديد.</string>
+    <string name="obb_warn_backup">احتفظ بنسخة احتياطية من OBB قبل التعديل. أي خطأ قد يعطّل اللعبة.</string>
+    <string name="obb_archive">الأرشيف</string>
+    <string name="obb_file">الملف</string>
+    <string name="obb_no_archive">لم يُختر أرشيف</string>
+    <string name="obb_pick">اختر OBB</string>
+    <string name="obb_result">النتيجة</string>
+    <string name="obb_entry_count">%1$d مدخلات</string>
+    <string name="obb_replace">استبدال المدخل</string>
+    <string name="obb_extract">استخراج المدخل</string>
+    <string name="obb_compact">ضغط إلى ملف جديد</string>
+    <string name="obb_store">STORE</string>
+    <string name="obb_deflated">مضغوط (غير مدعوم)</string>
+    <string name="obb_encrypted">مشفّر</string>
+
+    <string name="about_title">حول GTTDroid</string>
+    <string name="about_build">البناء</string>
+    <string name="about_version">إصدار التطبيق</string>
+    <string name="about_engine">المحرك</string>
+    <string name="about_license">الترخيص</string>
+    <string name="about_license_title">الترخيص</string>
+    <string name="about_license_body">GTTDroid برنامج حر بموجب رخصة GNU GPL v3 أو أحدث. لا يحتوي على أصول اللعبة وليس تابعًا لـ Rockstar Games.</string>
+    <string name="about_links">روابط</string>
+    <string name="about_source">الشيفرة المصدرية</string>
+    <string name="about_coffee">اشترِ لي قهوة</string>
+    <string name="about_shizuku">Shizuku</string>
+    <string name="about_aml">AndroidModLoader</string>
+    <string name="studio_changes">%1$d جديد، %2$d محذوف، %3$d معدّل</string>
+    <string name="studio_changes_baseline">أول مزامنة: %1$d مقطوعات جاهزة للتجميع</string>
+    <string name="studio_update_radio">فحص وتحديث الراديو</string>
+    <string name="studio_up_to_date">الراديو محدّث</string>
+    <string name="custom_playback_mode">نمط التشغيل</string>
+    <string name="custom_mode_random">عشوائي</string>
+    <string name="custom_mode_sequential">تسلسلي</string>
+    <string name="custom_mode_radio">راديو</string>
+    <string name="custom_playback_hint">العشوائي يعيد الخلط كل دورة، والتسلسلي يحفظ ترتيب الملفات، والراديو يبدأ من منتصف القائمة كمحطة حية.</string>
+</resources>
