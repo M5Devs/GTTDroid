@@ -49,6 +49,9 @@ gtt_add_test(gtt-test-io test_io.c)
 gtt_add_test(gtt-test-zip test_zip.c)
 gtt_add_test(gtt-test-osw test_osw.c)
 gtt_add_test(gtt-test-id3 test_id3.c)
+gtt_add_test(gtt-test-window test_window.c)
+gtt_add_test(gtt-test-obb test_obb.c)
+gtt_add_test(gtt-test-rebuild test_rebuild_dedup.c)
 
 # Cross-checks against independent implementations (Python standard library).
 find_program(GTT_PYTHON3 NAMES python3 python)
@@ -68,4 +71,5 @@ else()
 endif()
 
 set_tests_properties(gtt-test-crc32 gtt-test-io gtt-test-zip gtt-test-osw gtt-test-id3
+                     gtt-test-window gtt-test-obb gtt-test-rebuild
   PROPERTIES TIMEOUT 120)

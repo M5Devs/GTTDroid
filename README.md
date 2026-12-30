@@ -68,6 +68,7 @@ gtt-cli osw list   GENRL.osw GENRL.osw.idx
 gtt-cli osw list   VANILLA.osw                  # no .idx: vanilla OBB copy
 gtt-cli osw pack   ./GENRL GENRL.osw            # --all keeps non sound_/track_ files
 gtt-cli osw apply  GENRL.osw - ./my-music out.osw   # slot-preserving rebuild
+gtt-cli osw estimate GENRL.osw - ./my-music      # exact output size, writes nothing
 gtt-cli osw unpack GENRL.osw GENRL.osw.idx ./GENRL-out   # --force overwrites
 
 # misc
@@ -83,6 +84,27 @@ with a matching `.osw.idx`. DJ speech, jingles and station idents are kept byte
 for byte, ID3v2/ID3v1 tags are stripped while packing, and the original file is
 backed up inside the app's private folder so "Restore original radio" always
 works.
+
+Storage is the part that used to hurt on a 1.4 GB-free phone with one 53 MB
+compilation:
+
+* **one copy, not one per slot.** Every music slot that reuses a track points at
+  the same bytes in the archive (gtt-core dedupes by track), so a 53 MB
+  compilation costs ~53 MB instead of slots x 53 MB;
+* **no staging copies.** The station is read through a byte-range window, from
+  `audio/STREAMS`, from the granted SAF tree, or straight out of `main.*.obb`,
+  and the result is streamed once into `<CODE>.osw.tmp` next to the
+  destination before being renamed into place. Nothing is extracted to the app
+  cache;
+* **the size is known before writing.** `oswEstimate` returns the exact `.osw`
+  and `.idx` sizes from the track headers, so the screen shows
+  "~68 MB needed - 1.4 GB free" and Apply is disabled instead of failing
+  halfway; an `ENOSPC` from the kernel is reported as `GTT_ERR_NO_SPACE` with
+  the same numbers and never asks the user to delete personal files;
+* **resilient OBB lookup.** Stations are found case-insensitively with `\` and
+  `/` treated alike, trying `audio/streams/<CODE>.osw`, then
+  `streams/<CODE>.osw`, then a root-level `<CODE>.osw`; when nothing matches,
+  the app logs the `.osw` paths the OBB actually contains.
 
 1. Pick a folder of MP3/WAV files.
 2. Pick the station (Radio Los Santos is preselected).

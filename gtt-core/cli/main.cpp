@@ -43,8 +43,10 @@ void print_usage() {
         "  gtt-cli osw list <archive.osw> [archive.osw.idx]\n"
         "  gtt-cli osw pack [--all] [--no-mp3] [--no-wav] [--no-strip-id3] "
         "<src-dir> <out.osw>\n"
-        "  gtt-cli osw apply [--min-size N] [--no-strip-id3] "
+        "  gtt-cli osw apply [--min-size N] [--no-strip-id3] [--no-dedupe] "
         "<original.osw> <original.osw.idx> <tracks-dir> <out.osw>\n"
+        "  gtt-cli osw estimate [--min-size N] "
+        "<original.osw> <original.osw.idx> <tracks-dir>\n"
         "  gtt-cli osw unpack [--force] <archive.osw> <archive.osw.idx> "
         "<out-dir>\n"
         "  gtt-cli crc32 <file>\n",
@@ -377,6 +379,7 @@ int cmd_osw_pack(int argc, char **argv) {
 
 int cmd_osw_apply(int argc, char **argv) {
     bool strip_id3 = true;
+    bool dedupe = true;
     uint64_t min_size = 0;
     int i = 0;
     for (; i < argc; ++i) {
@@ -385,6 +388,8 @@ int cmd_osw_apply(int argc, char **argv) {
             strip_id3 = true;
         } else if (arg == "--no-strip-id3") {
             strip_id3 = false;
+        } else if (arg == "--no-dedupe") {
+            dedupe = false;
         } else if (arg == "--min-size" && i + 1 < argc) {
             min_size = std::strtoull(argv[++i], nullptr, 10);
         } else if (!arg.empty() && arg[0] == '-') {
@@ -424,8 +429,11 @@ int cmd_osw_apply(int argc, char **argv) {
     }
     gtt_osw_rebuild_options opts;
     gtt_osw_rebuild_options_init(&opts);
-    opts.replace_min_size = min_size;
+    if (min_size != 0) {
+        opts.replace_min_size = min_size;
+    }
     opts.strip_id3 = strip_id3 ? 1 : 0;
+    opts.dedupe_tracks = dedupe ? 1 : 0;
     opts.log = log_to_stderr;
     uint32_t replaced = 0;
     if (st == GTT_OK) {
@@ -448,6 +456,58 @@ int cmd_osw_apply(int argc, char **argv) {
     std::printf("applied %s -> %s (%u of %lu slots replaced)\n", argv[i + 2],
                 out_path.c_str(), replaced,
                 static_cast<unsigned long>(entries));
+    return kExitOk;
+}
+
+int cmd_osw_estimate(int argc, char **argv) {
+    uint64_t min_size = 0;
+    int i = 0;
+    for (; i < argc; ++i) {
+        std::string arg = argv[i];
+        if (arg == "--min-size" && i + 1 < argc) {
+            min_size = std::strtoull(argv[++i], nullptr, 10);
+        } else if (!arg.empty() && arg[0] == '-') {
+            std::fprintf(stderr, "error: unknown option %s\n", arg.c_str());
+            return kExitUsage;
+        } else {
+            break;
+        }
+    }
+    if (argc - i != 3) {
+        std::fprintf(stderr,
+                     "error: osw estimate needs <original.osw> "
+                     "<original.osw.idx> <tracks-dir>\n");
+        return kExitUsage;
+    }
+    gtt_stream *osw_stream = nullptr;
+    gtt_stream *idx_stream = nullptr;
+    gtt_osw *osw = nullptr;
+    gtt_error err{};
+    int rc = cmd_osw_open(argv[i], no_idx(argv[i + 1]), &osw, &osw_stream,
+                          &idx_stream, &err);
+    if (rc != kExitOk) {
+        return rc;
+    }
+    gtt_osw_rebuild_options opts;
+    gtt_osw_rebuild_options_init(&opts);
+    if (min_size != 0) {
+        opts.replace_min_size = min_size;
+    }
+    gtt_osw_rebuild_estimate est;
+    gtt_status st = gtt_osw_rebuild_estimate_bytes(osw, argv[i + 2], &opts,
+                                                   &est, &err);
+    gtt_osw_close(osw);
+    gtt_stream_close(idx_stream);
+    gtt_stream_close(osw_stream);
+    if (st != GTT_OK) {
+        return fail(argv[i], st, err);
+    }
+    std::printf("osw  %" PRIu64 " bytes\nidx  %" PRIu64 " bytes\n"
+                "slots %" PRIu32 " (%" PRIu32 " replaced)\n"
+                "total %" PRIu64 " bytes%s\n",
+                est.osw_bytes, est.idx_bytes, est.entries, est.replaced,
+                est.osw_bytes + est.idx_bytes,
+                est.fits_index ? "" : " (does not fit the 32-bit .idx)");
     return kExitOk;
 }
 
@@ -588,6 +648,9 @@ int main(int argc, char **argv) {
         }
         if (sub == "apply") {
             return cmd_osw_apply(argc - 3, argv + 3);
+        }
+        if (sub == "estimate") {
+            return cmd_osw_estimate(argc - 3, argv + 3);
         }
         if (sub == "unpack") {
             return cmd_osw_unpack(argc - 3, argv + 3);

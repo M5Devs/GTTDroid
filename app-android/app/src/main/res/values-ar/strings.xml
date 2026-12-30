@@ -167,7 +167,7 @@
     <string name="station_badge_original">أصلية</string>
     <string name="apply_button">تطبيق على %1$s في اللعبة</string>
     <string name="apply_space">مطلوب ~%1$s · المتاح %2$s</string>
-    <string name="apply_space_short">المساحة الحرة غير كافية — فرّغ مساحة أولاً</string>
+    <string name="apply_space_short">المساحة الحرة لا تكفي لهذا التثبيت</string>
     <string name="stage_extracting">جارٍ استخراج المحطة الأصلية…</string>
     <string name="stage_cleaning">جارٍ تنظيف وسوم MP3…</string>
     <string name="stage_installing">جارٍ التثبيت داخل اللعبة…</string>
@@ -212,6 +212,7 @@
         <item quantity="other">%d ملف</item>
     </plurals>
     <string name="err_no_original">لم تفكّ GTA: SA ضغط ملفاتها الصوتية بعد. شغّل اللعبة مرة واحدة (أو اختر main.*.obb في أدوات OBB) ثم اضغط تطبيق مجددًا.</string>
-    <string name="err_write_failed">منع أندرويد الكتابة في مجلد اللعبة. امنح الوصول أدناه ثم اضغط تطبيق مجددًا — الأرشيف محفوظ في GTTDroid/out.</string>
+    <string name="err_write_failed">منع أندرويد الكتابة في مجلد اللعبة. امنح الوصول أدناه ثم اضغط تطبيق مجددًا. لم يتغيّر أي شيء.</string>
+    <string name="err_no_space">المساحة غير كافية: يحتاج هذا التثبيت %1$s والمتاح في الهاتف %2$s. لم يتغيّر أي شيء.</string>
     <string name="game_folder_granted">تم منح الوصول إلى مجلد اللعبة</string>
 </resources>

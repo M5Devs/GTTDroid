@@ -125,8 +125,13 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
             it.copy(
                 stationCode = station.code,
                 installedStations = installedStations(),
-                space = currentSpace(it),
             )
+        }
+        /* Drop our own stale scratch files before reporting free space. */
+        job = viewModelScope.launch {
+            installer.cleanStaleTemp()
+            val plan = currentSpace(_ui.value)
+            _ui.update { it.copy(space = plan) }
         }
         if (_ui.value.sourcePath.isNotBlank()) {
             detectChanges()
@@ -136,7 +141,11 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
     fun selectStation(code: String) {
         if (stationByCode(code) == null) return
         prefs.studioStation = code
-        _ui.update { it.copy(stationCode = code, space = currentSpace(it)) }
+        _ui.update { it.copy(stationCode = code) }
+        job = viewModelScope.launch {
+            val plan = currentSpace(_ui.value)
+            _ui.update { it.copy(space = plan) }
+        }
     }
 
     fun clearSuccess() {
@@ -151,8 +160,11 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
             it.copy(
                 needsGameAccess = false,
                 message = getApplication<Application>().getString(R.string.game_folder_granted),
-                space = currentSpace(it),
             )
+        }
+        job = viewModelScope.launch {
+            val plan = currentSpace(_ui.value)
+            _ui.update { it.copy(space = plan) }
         }
     }
 
@@ -160,11 +172,26 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
         .map { it.code }
         .filterTo(mutableSetOf()) { installer.isInstalled(it) }
 
-    private fun currentSpace(state: StudioUi): SpacePlan {
+    /**
+     * Free space against what the install will really write. The size comes
+     * from gtt-core (unique tracks are stored once), so a 53 MB compilation
+     * reads as ~53 MB and not slots x 53 MB.
+     */
+    private suspend fun currentSpace(state: StudioUi): SpacePlan {
         val target = installer.streamsDir() ?: getApplication<Application>().cacheDir
         val free = Storage.freeBytes(target.absolutePath)
+        val estimate = if (state.sourcePath.isBlank()) {
+            null
+        } else {
+            installer.estimate(
+                state.stationCode,
+                state.sourcePath,
+                prefs.obbUri?.let { Uri.parse(it) },
+            )
+        }
+        val needed = estimate?.totalBytes ?: state.trackBytes
         val backup = installer.backupBytes(state.stationCode)
-        return spacePlan(state.trackBytes, free, backup)
+        return spacePlan(needed, free, backup)
     }
 
     /** Manifest-only diff: no audio probing, no packing. */
@@ -271,12 +298,13 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
                     return
                 }
                 val rows = withContext(Dispatchers.IO) { parsed.tracks.map { probeTrack(it) } }
+                val plan = currentSpace(_ui.value.copy(tracks = rows))
                 _ui.update {
                     it.copy(
                         busy = false,
                         tracks = rows,
                         warnings = parsed.warnings,
-                        space = currentSpace(it.copy(tracks = rows)),
+                        space = plan,
                     )
                 }
                 val diff = detectInternal(path)
@@ -308,11 +336,16 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
             }
             val station = stationOrDefault(state.stationCode)
             val space = currentSpace(state)
+            _ui.update { it.copy(space = space) }
             if (!space.ok) {
+                /* Nothing is written: the estimate is exact, so this is a
+                 * plain "needs X, has Y" answer, not a failed install. */
                 _ui.update {
                     it.copy(
-                        error = "Not enough free space: need ${space.neededBytes} bytes, " +
-                            "have ${space.freeBytes}",
+                        busy = false,
+                        stage = null,
+                        errorKey = RadioInstaller.Failure.NO_SPACE,
+                        error = null,
                         space = space,
                     )
                 }
@@ -341,6 +374,7 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
                         _ui.update { it.copy(progress = progressFraction(done, total)) }
                     },
                 )
+                val plan = currentSpace(_ui.value)
                 _ui.update {
                     it.copy(
                         busy = false,
@@ -348,25 +382,40 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
                         progress = 1f,
                         success = ApplySuccess(
                             stationCode = station.code,
-                            installed = result.installed,
+                            installed = true,
                             replaced = result.replaced,
                             entries = result.entries,
                             bytes = result.bytes,
                         ),
                         installedStations = installedStations(),
                         warnings = result.warnings,
-                        needsGameAccess = !result.installed,
-                        space = currentSpace(it),
+                        needsGameAccess = false,
+                        space = plan,
                     )
                 }
             } catch (error: RadioInstaller.InstallException) {
+                val plan = if (error.failure == RadioInstaller.Failure.NO_SPACE) {
+                    val current = _ui.value.space
+                    SpacePlan(
+                        neededBytes = if (error.neededBytes > 0) error.neededBytes
+                        else current?.neededBytes ?: 0L,
+                        freeBytes = if (error.freeBytes > 0) error.freeBytes
+                        else current?.freeBytes ?: 0L,
+                        ok = false,
+                        tight = false,
+                    )
+                } else {
+                    _ui.value.space
+                }
                 _ui.update {
                     it.copy(
                         busy = false,
                         stage = null,
                         progress = null,
+                        error = null,
                         errorKey = error.failure,
                         needsGameAccess = error.failure == RadioInstaller.Failure.WRITE_FAILED,
+                        space = plan,
                     )
                 }
             } catch (error: Throwable) {

@@ -12,6 +12,12 @@
  * Replacing only the large entries keeps the station structure and the intro /
  * DJ entries intact, so the game still plays it. The output is written in the
  * concatenated layout with a freshly built .osw.idx.
+ *
+ * Deduplication: a station has 10-20 music slots but a user may supply a single
+ * track. Writing it once per slot inflates a 53 MB file to ~860 MB, which is
+ * what filled a 1.4 GB phone. With dedupe on (the default) each unique track is
+ * written once and every slot that uses it points at the same (offset, size)
+ * pair; the .idx is allowed to reference the same payload twice.
  */
 
 #include <stdio.h>
@@ -62,6 +68,7 @@ void gtt_osw_rebuild_options_init(gtt_osw_rebuild_options *opts) {
     memset(opts, 0, sizeof(*opts));
     opts->replace_min_size = GTT_OSW_DEFAULT_REPLACE_MIN;
     opts->strip_id3 = 1;
+    opts->dedupe_tracks = 1;
     opts->buffer_size = GTT_DEFAULT_BUFFER_SIZE;
 }
 
@@ -98,56 +105,123 @@ static gtt_status load_tracks(const char *tracks_dir, gtt_file_list *out,
     return GTT_OK;
 }
 
-/* Streams one track (minus ID3 tags) to osw_out. */
-static gtt_status write_track(const char *tracks_dir,
-                              const gtt_file_item *track,
-                              const gtt_osw_rebuild_options *opts,
-                              gtt_stream *osw_out, uint8_t *buf,
-                              uint32_t *out_size, gtt_error *err) {
+static gtt_status open_track(const char *tracks_dir, const gtt_file_item *track,
+                             gtt_stream **out, gtt_error *err) {
     char *full;
-    gtt_stream *file = NULL;
-    gtt_id3_range range;
     gtt_status st;
-    uint64_t size;
 
     full = (char *)malloc(strlen(tracks_dir) + strlen(track->rel_path) + 2);
     if (full == NULL) {
         return gtt_error_set(err, GTT_ERR_OUT_OF_MEMORY, -1, "out of memory");
     }
     sprintf(full, "%s/%s", tracks_dir, track->rel_path);
-    st = gtt_file_stream_open(full, GTT_OPEN_READ, &file, err);
+    st = gtt_file_stream_open(full, GTT_OPEN_READ, out, err);
     free(full);
+    return st;
+}
+
+/* Payload range of a track after tag stripping; reads headers only. */
+static gtt_status track_range(const gtt_file_item *track,
+                              const gtt_osw_rebuild_options *opts,
+                              gtt_stream *file, gtt_id3_range *range,
+                              gtt_error *err) {
+    gtt_status st;
+
+    memset(range, 0, sizeof(*range));
+    range->audio_offset = 0;
+    range->audio_size = track->size;
+    if (!opts->strip_id3) {
+        return GTT_OK;
+    }
+    st = gtt_id3_scan(file, track->size, range, err);
+    if (st == GTT_ERR_FORMAT) {
+        /* Keep the payload untouched when the tag cannot be parsed. */
+        gtt_error_clear(err);
+        range->audio_offset = 0;
+        range->audio_size = track->size;
+        return GTT_OK;
+    }
+    if (st == GTT_OK && range->audio_size > UINT32_MAX) {
+        return gtt_error_set(err, GTT_ERR_TOO_LARGE, -1,
+                             "'%s' is larger than 4 GiB", track->rel_path);
+    }
+    return st;
+}
+
+/* Streams one track (minus ID3 tags) to osw_out. */
+static gtt_status write_track(const char *tracks_dir,
+                              const gtt_file_item *track,
+                              const gtt_osw_rebuild_options *opts,
+                              gtt_stream *osw_out, uint8_t *buf,
+                              uint32_t *out_size, gtt_error *err) {
+    gtt_stream *file = NULL;
+    gtt_id3_range range;
+    gtt_status st;
+
+    st = open_track(tracks_dir, track, &file, err);
     if (st != GTT_OK) {
         return st;
     }
-
-    memset(&range, 0, sizeof(range));
-    range.audio_offset = 0;
-    range.audio_size = track->size;
-    if (opts->strip_id3) {
-        gtt_error scan_err;
-        gtt_error_clear(&scan_err);
-        st = gtt_id3_scan(file, track->size, &range, &scan_err);
-        if (st == GTT_ERR_FORMAT) {
-            /* Keep the payload untouched when the tag cannot be parsed. */
-            range.audio_offset = 0;
-            range.audio_size = track->size;
-            st = GTT_OK;
-        }
-    }
+    st = track_range(track, opts, file, &range, err);
     if (st == GTT_OK) {
-        size = range.audio_size;
-        if (size > UINT32_MAX) {
-            st = gtt_error_set(err, GTT_ERR_TOO_LARGE, -1,
-                               "'%s' is larger than 4 GiB", track->rel_path);
-        } else {
-            st = gtt_id3_copy_audio(file, osw_out, &range, buf,
-                                    opts->buffer_size, err);
-            *out_size = (uint32_t)size;
-        }
+        st = gtt_id3_copy_audio(file, osw_out, &range, buf,
+                                opts->buffer_size, err);
+        *out_size = (uint32_t)range.audio_size;
     }
     gtt_stream_close(file);
     return st;
+}
+
+static gtt_status track_size_only(const char *tracks_dir,
+                                  const gtt_file_item *track,
+                                  const gtt_osw_rebuild_options *opts,
+                                  uint32_t *out_size, gtt_error *err) {
+    gtt_stream *file = NULL;
+    gtt_id3_range range;
+    gtt_status st;
+
+    st = open_track(tracks_dir, track, &file, err);
+    if (st != GTT_OK) {
+        return st;
+    }
+    st = track_range(track, opts, file, &range, err);
+    if (st == GTT_OK) {
+        *out_size = (uint32_t)range.audio_size;
+    }
+    gtt_stream_close(file);
+    return st;
+}
+
+/* The track used by the n-th replaced slot (round-robin, 0-based). */
+static size_t slot_track(size_t replaced_before, size_t track_count) {
+    return track_count == 0 ? 0 : replaced_before % track_count;
+}
+
+typedef struct track_state {
+    uint8_t *written; /* payload already emitted to the .osw */
+    uint32_t *offset; /* payload offset, valid when written */
+    uint32_t *size;   /* stripped payload size, valid when written */
+} track_state;
+
+static void track_state_free(track_state *state) {
+    free(state->written);
+    free(state->offset);
+    free(state->size);
+    memset(state, 0, sizeof(*state));
+}
+
+static gtt_status track_state_init(track_state *state, size_t count,
+                                   gtt_error *err) {
+    memset(state, 0, sizeof(*state));
+    state->written = (uint8_t *)calloc(count, sizeof(uint8_t));
+    state->offset = (uint32_t *)calloc(count, sizeof(uint32_t));
+    state->size = (uint32_t *)calloc(count, sizeof(uint32_t));
+    if (state->written == NULL || state->offset == NULL ||
+        state->size == NULL) {
+        track_state_free(state);
+        return gtt_error_set(err, GTT_ERR_OUT_OF_MEMORY, -1, "out of memory");
+    }
+    return GTT_OK;
 }
 
 gtt_status gtt_osw_rebuild(gtt_osw *src, const char *tracks_dir,
@@ -156,10 +230,10 @@ gtt_status gtt_osw_rebuild(gtt_osw *src, const char *tracks_dir,
                            uint32_t *out_replaced, gtt_error *err) {
     gtt_osw_rebuild_options defaults;
     gtt_file_list tracks;
+    track_state state;
     uint8_t *buf = NULL;
-    uint32_t offset = 0;
+    uint64_t offset = 0;
     uint32_t replaced = 0;
-    size_t next_track = 0;
     size_t i;
     gtt_status st;
 
@@ -189,13 +263,15 @@ gtt_status gtt_osw_rebuild(gtt_osw *src, const char *tracks_dir,
     if (st != GTT_OK) {
         return st;
     }
-    buf = (uint8_t *)malloc(opts->buffer_size);
-    if (buf == NULL) {
-        gtt_file_list_free(&tracks);
-        return gtt_error_set(err, GTT_ERR_OUT_OF_MEMORY, -1, "out of memory");
+    st = track_state_init(&state, tracks.count, err);
+    buf = st == GTT_OK ? (uint8_t *)malloc(opts->buffer_size) : NULL;
+    if (st == GTT_OK && buf == NULL) {
+        st = gtt_error_set(err, GTT_ERR_OUT_OF_MEMORY, -1, "out of memory");
     }
 
-    st = gtt_stream_seek(osw_out, 0, GTT_SEEK_SET);
+    if (st == GTT_OK) {
+        st = gtt_stream_seek(osw_out, 0, GTT_SEEK_SET);
+    }
     if (st == GTT_OK) {
         st = gtt_stream_seek(idx_out, 0, GTT_SEEK_SET);
     }
@@ -208,6 +284,7 @@ gtt_status gtt_osw_rebuild(gtt_osw *src, const char *tracks_dir,
         const gtt_osw_entry *entry = gtt_osw_entry_at(src, i);
         const char *name;
         uint32_t size = 0;
+        uint32_t slot_offset;
         size_t name_len;
         uint8_t rec[GTT_OSW_IDX_RECORD];
 
@@ -227,34 +304,61 @@ gtt_status gtt_osw_rebuild(gtt_osw *src, const char *tracks_dir,
         }
 
         if ((uint64_t)entry->size >= opts->replace_min_size) {
-            const gtt_file_item *track = &tracks.items[next_track];
-            next_track = (next_track + 1) % tracks.count;
-            st = write_track(tracks_dir, track, opts, osw_out, buf, &size,
-                             err);
-            if (st == GTT_OK) {
-                replaced++;
+            const size_t index = slot_track(replaced, tracks.count);
+            const gtt_file_item *track = &tracks.items[index];
+            if (opts->dedupe_tracks && state.written[index]) {
+                /* Already in the .osw: point this slot at the same bytes. */
+                slot_offset = state.offset[index];
+                size = state.size[index];
+                gtt_log(opts->log, opts->log_user, GTT_LOG_INFO,
+                        "slot %s shares %s (%u bytes)", name, track->rel_path,
+                        size);
+            } else {
+                if (offset > UINT32_MAX) {
+                    st = gtt_error_set(err, GTT_ERR_TOO_LARGE, -1,
+                                       "the rebuilt archive exceeds 4 GiB");
+                    break;
+                }
+                slot_offset = (uint32_t)offset;
+                st = write_track(tracks_dir, track, opts, osw_out, buf, &size,
+                                 err);
+                if (st != GTT_OK) {
+                    break;
+                }
+                state.written[index] = 1;
+                state.offset[index] = slot_offset;
+                state.size[index] = size;
+                offset += size;
                 gtt_log(opts->log, opts->log_user, GTT_LOG_INFO,
                         "slot %s <- %s (%u bytes)", name, track->rel_path,
                         size);
             }
+            replaced++;
         } else {
+            if (offset > UINT32_MAX) {
+                st = gtt_error_set(err, GTT_ERR_TOO_LARGE, -1,
+                                   "the rebuilt archive exceeds 4 GiB");
+                break;
+            }
+            slot_offset = (uint32_t)offset;
             st = gtt_osw_extract(src, entry, osw_out, err);
             size = entry->size;
+            offset += size;
         }
         if (st != GTT_OK) {
             break;
         }
 
-        gtt_put_le32(rec, offset);
+        gtt_put_le32(rec, slot_offset);
         gtt_put_le32(rec + 4, size);
         gtt_put_le16(rec + 8, (uint16_t)name_len);
         st = gtt_stream_write_all(idx_out, rec, sizeof(rec), err);
         if (st == GTT_OK) {
             st = gtt_stream_write_all(idx_out, name, name_len, err);
         }
-        offset += size;
     }
     free(buf);
+    track_state_free(&state);
     gtt_file_list_free(&tracks);
     if (st != GTT_OK) {
         return st;
@@ -274,8 +378,8 @@ gtt_status gtt_osw_rebuild(gtt_osw *src, const char *tracks_dir,
         if (st == GTT_OK) {
             st = gtt_stream_tell(idx_out, &end);
         }
-        if (st == GTT_OK && gtt_stream_set_size(idx_out, end) ==
-                               GTT_ERR_UNSUPPORTED) {
+        if (st == GTT_OK &&
+            gtt_stream_set_size(idx_out, end) == GTT_ERR_UNSUPPORTED) {
             st = GTT_OK;
         }
     }
@@ -285,8 +389,8 @@ gtt_status gtt_osw_rebuild(gtt_osw *src, const char *tracks_dir,
         if (st == GTT_OK) {
             st = gtt_stream_tell(osw_out, &end);
         }
-        if (st == GTT_OK && gtt_stream_set_size(osw_out, end) ==
-                               GTT_ERR_UNSUPPORTED) {
+        if (st == GTT_OK &&
+            gtt_stream_set_size(osw_out, end) == GTT_ERR_UNSUPPORTED) {
             st = GTT_OK;
         }
     }
@@ -300,4 +404,78 @@ gtt_status gtt_osw_rebuild(gtt_osw *src, const char *tracks_dir,
         *out_replaced = replaced;
     }
     return st;
+}
+
+gtt_status gtt_osw_rebuild_estimate_bytes(const gtt_osw *src,
+                                          const char *tracks_dir,
+                                          const gtt_osw_rebuild_options *opts,
+                                          gtt_osw_rebuild_estimate *out,
+                                          gtt_error *err) {
+    gtt_osw_rebuild_options defaults;
+    gtt_file_list tracks;
+    track_state state;
+    uint64_t osw_bytes = 0;
+    uint64_t idx_bytes = GTT_OSW_IDX_HEADER;
+    uint32_t replaced = 0;
+    size_t i;
+    gtt_status st;
+
+    if (out != NULL) {
+        memset(out, 0, sizeof(*out));
+    }
+    if (src == NULL || tracks_dir == NULL || out == NULL) {
+        return gtt_error_set(err, GTT_ERR_INVALID_ARGUMENT, -1,
+                             "invalid estimate arguments");
+    }
+    if (opts == NULL) {
+        gtt_osw_rebuild_options_init(&defaults);
+        opts = &defaults;
+    }
+
+    st = load_tracks(tracks_dir, &tracks, err);
+    if (st != GTT_OK) {
+        return st;
+    }
+    st = track_state_init(&state, tracks.count, err);
+
+    for (i = 0; st == GTT_OK && i < gtt_osw_count(src); i++) {
+        const gtt_osw_entry *entry = gtt_osw_entry_at(src, i);
+        size_t name_len;
+
+        if (entry == NULL || entry->name == NULL) {
+            st = gtt_error_set(err, GTT_ERR_FORMAT, -1,
+                               "archive entry %lu has no name",
+                               (unsigned long)i);
+            break;
+        }
+        name_len = strlen(entry->name);
+        idx_bytes += GTT_OSW_IDX_RECORD + name_len;
+        if ((uint64_t)entry->size >= opts->replace_min_size) {
+            const size_t index = slot_track(replaced, tracks.count);
+            if (!(opts->dedupe_tracks && state.written[index])) {
+                st = track_size_only(tracks_dir, &tracks.items[index], opts,
+                                     &state.size[index], err);
+                if (st != GTT_OK) {
+                    break;
+                }
+                state.written[index] = 1;
+                osw_bytes += state.size[index];
+            }
+            replaced++;
+        } else {
+            osw_bytes += entry->size;
+        }
+    }
+    track_state_free(&state);
+    gtt_file_list_free(&tracks);
+    if (st != GTT_OK) {
+        return st;
+    }
+
+    out->osw_bytes = osw_bytes;
+    out->idx_bytes = idx_bytes;
+    out->replaced = replaced;
+    out->entries = (uint32_t)gtt_osw_count(src);
+    out->fits_index = osw_bytes <= UINT32_MAX;
+    return GTT_OK;
 }

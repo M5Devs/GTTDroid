@@ -10,6 +10,8 @@ package com.m5dev.gttdroid.data
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
 import java.io.File
@@ -259,6 +261,81 @@ object SafFiles {
         }
     }
 
+    /**
+     * Creates (or replaces) `<tree>/<relativePath>` and returns its URI, so
+     * the caller can stream straight into a file descriptor instead of
+     * staging a copy in the app cache.
+     */
+    fun createFileUnder(
+        context: Context,
+        treeUri: Uri,
+        relativePath: String,
+        mimeType: String = "application/octet-stream",
+    ): Uri? {
+        return try {
+            val parts = relativePath.split('/').filter { it.isNotBlank() }
+            if (parts.isEmpty()) return null
+            val root = DocumentFile.fromTreeUri(context, treeUri) ?: return null
+            takePersistable(context, treeUri, write = true)
+            var dir = root
+            for (segment in parts.dropLast(1)) {
+                dir = dir.findFile(segment) ?: dir.createDirectory(segment) ?: return null
+            }
+            val name = parts.last()
+            dir.findFile(name)?.delete()
+            dir.createFile(mimeType, name)?.uri
+        } catch (e: Throwable) {
+            ErrorCenter.report("Folder write", e)
+            null
+        }
+    }
+
+    fun openDescriptor(context: Context, uri: Uri, mode: String): ParcelFileDescriptor? =
+        try {
+            context.contentResolver.openFileDescriptor(uri, mode)
+        } catch (e: Throwable) {
+            ErrorCenter.log("SAF", "openDescriptor failed: ${ErrorCenter.describe(e)}")
+            null
+        }
+
+    /** Renames a document in place; used to move a finished `.tmp` into place. */
+    fun renameDocument(context: Context, uri: Uri, displayName: String): Boolean =
+        try {
+            DocumentsContract.renameDocument(context.contentResolver, uri, displayName) != null
+        } catch (e: Throwable) {
+            ErrorCenter.log("SAF", "rename failed: ${ErrorCenter.describe(e)}")
+            false
+        }
+
+    /** Deletes the documents under `<tree>/<relativeDir>` ending in a suffix. */
+    fun deleteTempUnder(
+        context: Context,
+        treeUri: Uri,
+        relativeDir: String,
+        suffixes: List<String>,
+    ): Int {
+        var deleted = 0
+        try {
+            var dir: DocumentFile? = DocumentFile.fromTreeUri(context, treeUri)
+            for (segment in relativeDir.split('/').filter { it.isNotBlank() }) {
+                dir = dir?.findFile(segment) ?: return 0
+            }
+            for (child in dir?.listFiles().orEmpty()) {
+                val name = try {
+                    child.name
+                } catch (e: Throwable) {
+                    null
+                } ?: continue
+                if (suffixes.any { name.endsWith(it) } && child.delete()) {
+                    deleted++
+                }
+            }
+        } catch (e: Throwable) {
+            ErrorCenter.log("SAF", "temp cleanup failed: ${ErrorCenter.describe(e)}")
+        }
+        return deleted
+    }
+
     /** Copies `<tree>/<relativePath>` into [destination]; false when absent. */
     fun copyUnderToFile(
         context: Context,
@@ -285,6 +362,22 @@ object SafFiles {
         } catch (e: Throwable) {
             ErrorCenter.log("SAF", "read failed: ${ErrorCenter.describe(e)}")
             false
+        }
+    }
+
+    /** URI of `<tree>/<relativePath>`, or null when it is not there. */
+    fun findUnder(context: Context, treeUri: Uri, relativePath: String): Uri? {
+        return try {
+            var dir: DocumentFile? = DocumentFile.fromTreeUri(context, treeUri)
+            val parts = relativePath.split('/').filter { it.isNotBlank() }
+            if (parts.isEmpty()) return null
+            for (segment in parts.dropLast(1)) {
+                dir = dir?.findFile(segment) ?: return null
+            }
+            dir?.findFile(parts.last())?.takeIf { it.isFile }?.uri
+        } catch (e: Throwable) {
+            ErrorCenter.log("SAF", "find failed: ${ErrorCenter.describe(e)}")
+            null
         }
     }
 

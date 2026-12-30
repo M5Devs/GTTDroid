@@ -167,7 +167,7 @@
     <string name="station_badge_original">Original</string>
     <string name="apply_button">Apply to %1$s in game</string>
     <string name="apply_space">~%1$s needed · %2$s free</string>
-    <string name="apply_space_short">Not enough free space — free up storage first</string>
+    <string name="apply_space_short">This install does not fit in the space left</string>
     <string name="stage_extracting">Extracting the original station…</string>
     <string name="stage_cleaning">Cleaning MP3 tags…</string>
     <string name="stage_installing">Installing into the game…</string>
@@ -204,6 +204,7 @@
         <item quantity="other">%d files</item>
     </plurals>
     <string name="err_no_original">GTA: SA has not unpacked its audio yet. Start the game once (or pick main.*.obb in OBB Tools), then tap Apply again.</string>
-    <string name="err_write_failed">Android blocked writing to the game folder. Grant access below, then tap Apply again — the archive is kept in GTTDroid/out.</string>
+    <string name="err_write_failed">Android blocked writing to the game folder. Grant access below, then tap Apply again. Nothing was changed.</string>
+    <string name="err_no_space">Not enough space: this install needs %1$s and the phone has %2$s free. Nothing was changed.</string>
     <string name="game_folder_granted">Game folder granted</string>
 </resources>

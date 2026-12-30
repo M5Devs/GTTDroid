@@ -38,6 +38,8 @@ static const status_info k_status_table[] = {
     {GTT_ERR_BUFFER_TOO_SMALL, "GTT_ERR_BUFFER_TOO_SMALL", "buffer too small"},
     {GTT_ERR_NAME, "GTT_ERR_NAME", "unsafe or malformed entry name"},
     {GTT_ERR_CANCELLED, "GTT_ERR_CANCELLED", "operation cancelled"},
+    {GTT_ERR_NO_SPACE, "GTT_ERR_NO_SPACE",
+     "not enough free space on the destination"},
 };
 
 const char *gtt_status_name(gtt_status status) {

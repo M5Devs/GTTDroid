@@ -110,7 +110,13 @@ typedef struct gtt_osw_rebuild_options {
     /* Entries at least this large are treated as music and replaced. */
     uint64_t replace_min_size; /* 0 -> 800 KiB */
     int strip_id3;             /* default 1 */
-    uint32_t buffer_size;      /* 0 -> GTT_DEFAULT_BUFFER_SIZE */
+    /*
+     * 1 (default): write each unique track once, even when it fills several
+     * music slots; those slots share one (offset, size) pair in the .idx.
+     * Without it a single 53 MB track would be duplicated into every slot.
+     */
+    int dedupe_tracks;
+    uint32_t buffer_size; /* 0 -> GTT_DEFAULT_BUFFER_SIZE */
     gtt_log_fn log;
     void *log_user;
 } gtt_osw_rebuild_options;
@@ -130,6 +136,26 @@ gtt_status gtt_osw_rebuild(gtt_osw *src, const char *tracks_dir,
                            gtt_stream *osw_out, gtt_stream *idx_out,
                            const gtt_osw_rebuild_options *opts,
                            uint32_t *out_replaced, gtt_error *err);
+
+/*
+ * Exact size of the archive gtt_osw_rebuild() would produce, without writing
+ * anything: what the UI shows as "~68 MB needed" before a single byte is
+ * written. Only track headers are read, so this is cheap even for a 50 MB
+ * compilation.
+ */
+typedef struct gtt_osw_rebuild_estimate {
+    uint64_t osw_bytes; /* payload bytes of the new .osw */
+    uint64_t idx_bytes; /* size of the new .osw.idx */
+    uint32_t replaced;  /* music slots that will change */
+    uint32_t entries;   /* total slots in the source archive */
+    int fits_index;     /* 0 when the result would not fit the 32-bit .idx */
+} gtt_osw_rebuild_estimate;
+
+gtt_status gtt_osw_rebuild_estimate_bytes(const gtt_osw *src,
+                                          const char *tracks_dir,
+                                          const gtt_osw_rebuild_options *opts,
+                                          gtt_osw_rebuild_estimate *out,
+                                          gtt_error *err);
 
 typedef struct gtt_osw_unpack_options {
     int overwrite; /* default 0: existing files yield GTT_ERR_EXISTS */

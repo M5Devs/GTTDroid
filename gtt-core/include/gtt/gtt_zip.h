@@ -61,6 +61,29 @@ size_t gtt_zip_count(const gtt_zip *zip);
 const gtt_zip_entry *gtt_zip_entry_at(const gtt_zip *zip, size_t index);
 const gtt_zip_entry *gtt_zip_find(const gtt_zip *zip, const char *name);
 
+/*
+ * Locates a station archive inside an OBB without assuming one exact path.
+ * Matching is case-insensitive and separator-agnostic ('\\' == '/'), and
+ * tries, in order:
+ *   1. "<anything>/audio/streams/<code>.<ext>"   (retail layout)
+ *   2. "<anything>/streams/<code>.<ext>"
+ *   3. "<code>.<ext>" at the archive root        (modded / repacked OBBs)
+ * extension defaults to "osw" when NULL or empty; pass "osw.idx" to locate
+ * the companion index. Returns NULL when nothing
+ * matches, so callers can fall back to gtt_zip_collect_stream_samples().
+ */
+const gtt_zip_entry *gtt_zip_find_station(const gtt_zip *zip, const char *code,
+                                          const char *extension);
+
+/*
+ * Copies up to cap entry names that look like station audio: first every
+ * ".osw" (any case), then entries below a "streams" directory. The pointers
+ * stay owned by the gtt_zip handle. Returns how many were written; use it to
+ * show "the OBB really contains these files" when a lookup fails.
+ */
+size_t gtt_zip_collect_stream_samples(const gtt_zip *zip, const char **out,
+                                      size_t cap);
+
 /* Non-zero once the archive on the stream differs from the one on disk. */
 int gtt_zip_is_dirty(const gtt_zip *zip);
 

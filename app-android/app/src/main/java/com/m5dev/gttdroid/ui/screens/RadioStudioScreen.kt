@@ -321,6 +321,11 @@ fun RadioStudioScreen(vm: RadioStudioViewModel = viewModel()) {
                     text = when (failure) {
                         RadioInstaller.Failure.NO_ORIGINAL -> stringResource(R.string.err_no_original)
                         RadioInstaller.Failure.WRITE_FAILED -> stringResource(R.string.err_write_failed)
+                        RadioInstaller.Failure.NO_SPACE -> stringResource(
+                            R.string.err_no_space,
+                            formatBytes(ui.space?.neededBytes ?: 0L),
+                            formatBytes(ui.space?.freeBytes ?: 0L),
+                        )
                     },
                     warning = true,
                 )

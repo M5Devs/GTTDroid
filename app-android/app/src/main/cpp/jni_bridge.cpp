@@ -27,6 +27,7 @@
 #include "gtt/gtt_audio.h"
 #include "gtt/gtt_error.h"
 #include "gtt/gtt_osw.h"
+#include "gtt/gtt_window.h"
 #include "gtt/gtt_zip.h"
 #include "gttradio/config.h"
 #include "gttradio/manifest.h"
@@ -613,6 +614,277 @@ Java_com_m5dev_gttdroid_native_GttNative_oswRebuild(
     out.push_back("warning=" + warning);
   }
   return NewStringArray(env, out);
+}
+
+namespace {
+
+/* OBB entry -> read-only window -> station handle. Nothing is extracted. */
+struct ObbStation {
+  gtt_stream *obb = nullptr;
+  gtt_stream *window = nullptr;
+  gtt_osw *osw = nullptr;
+};
+
+void CloseObbStation(ObbStation *station) {
+  if (station->osw != nullptr) {
+    gtt_osw_close(station->osw);
+    station->osw = nullptr;
+  }
+  if (station->window != nullptr) {
+    gtt_stream_close(station->window);
+    station->window = nullptr;
+  }
+  if (station->obb != nullptr) {
+    gtt_stream_close(station->obb);
+    station->obb = nullptr;
+  }
+}
+
+bool OpenObbStation(JNIEnv *env, jint obb_fd, const std::string &entry_name,
+                    std::atomic<bool> *cancel, ObbStation *station) {
+  gtt_error err{};
+  station->obb = FdStreamOpen(obb_fd, false, cancel, nullptr, &err);
+  if (station->obb == nullptr) {
+    ThrowGtt(env, err);
+    return false;
+  }
+  gtt_zip *zip = nullptr;
+  gtt_status status = gtt_zip_open(station->obb, 0, &zip, &err);
+  if (status != GTT_OK) {
+    ThrowGtt(env, err);
+    CloseObbStation(station);
+    return false;
+  }
+  const gtt_zip_entry *entry = gtt_zip_find(zip, entry_name.c_str());
+  if (entry == nullptr) {
+    gtt_zip_close(zip);
+    ThrowMessage(env, GTT_ERR_NOT_FOUND,
+                 "the OBB no longer contains '" + entry_name + "'");
+    CloseObbStation(station);
+    return false;
+  }
+  if (entry->method != GTT_ZIP_METHOD_STORE) {
+    gtt_zip_close(zip);
+    ThrowMessage(env, GTT_ERR_COMPRESSED,
+                 "the station is compressed inside the OBB; extract the OBB "
+                 "first");
+    CloseObbStation(station);
+    return false;
+  }
+  const std::uint64_t offset = entry->data_offset;
+  const std::uint64_t size = entry->compressed_size;
+  gtt_zip_close(zip);
+  status = gtt_stream_window_open(station->obb, offset, size, &station->window,
+                                  &err);
+  if (status == GTT_OK) {
+    status = gtt_osw_open_zip(station->window, &station->osw, &err);
+  }
+  if (status != GTT_OK) {
+    ThrowGtt(env, err);
+    CloseObbStation(station);
+    return false;
+  }
+  return true;
+}
+
+std::string EstimateLine(const gtt_osw_rebuild_estimate &estimate) {
+  return "osw=" + Number(static_cast<std::int64_t>(estimate.osw_bytes)) +
+         "|idx=" + Number(static_cast<std::int64_t>(estimate.idx_bytes)) +
+         "|replaced=" + Number(static_cast<std::int64_t>(estimate.replaced)) +
+         "|entries=" + Number(static_cast<std::int64_t>(estimate.entries)) +
+         "|fits=" + (estimate.fits_index != 0 ? "1" : "0");
+}
+
+/* Shared body of oswRebuild and oswRebuildFromObb. */
+std::vector<std::string> RebuildTo(JNIEnv *env, gtt_osw *osw,
+                                   const std::string &tracks_dir, jint osw_fd,
+                                   jint idx_fd, jlong min_size,
+                                   jboolean strip_id3,
+                                   std::atomic<bool> *cancel,
+                                   JniProgress *progress, bool *failed) {
+  gtt_error err{};
+  *failed = true;
+  gtt_stream *osw_stream = FdStreamOpen(osw_fd, true, cancel, progress, &err);
+  if (osw_stream == nullptr) {
+    ThrowGtt(env, err);
+    return {};
+  }
+  gtt_stream *idx_stream = FdStreamOpen(idx_fd, true, cancel, nullptr, &err);
+  if (idx_stream == nullptr) {
+    gtt_stream_close(osw_stream);
+    ThrowGtt(env, err);
+    return {};
+  }
+
+  std::int64_t total = 0;
+  for (size_t i = 0; i < gtt_osw_count(osw); ++i) {
+    const gtt_osw_entry *entry = gtt_osw_entry_at(osw, i);
+    if (entry != nullptr) {
+      total += static_cast<std::int64_t>(entry->size);
+    }
+  }
+  FdStreamSetProgressTotal(osw_stream, total);
+
+  LogCapture capture;
+  gtt_osw_rebuild_options options;
+  gtt_osw_rebuild_options_init(&options);
+  if (min_size > 0) {
+    options.replace_min_size = static_cast<std::uint64_t>(min_size);
+  }
+  options.strip_id3 = strip_id3 ? 1 : 0;
+  options.log = &CaptureLog;
+  options.log_user = &capture;
+
+  uint32_t replaced = 0;
+  const gtt_status status =
+      gtt_osw_rebuild(osw, tracks_dir.c_str(), osw_stream, idx_stream, &options,
+                      &replaced, &err);
+  std::int64_t bytes = 0;
+  gtt_stream_size(osw_stream, &bytes);
+  const size_t entries = gtt_osw_count(osw);
+  gtt_stream_close(idx_stream);
+  gtt_stream_close(osw_stream);
+  if (status != GTT_OK) {
+    ThrowGtt(env, err);
+    return {};
+  }
+
+  std::vector<std::string> out;
+  out.push_back("replaced=" + Number(static_cast<std::int64_t>(replaced)));
+  out.push_back("entries=" + Number(static_cast<std::int64_t>(entries)));
+  out.push_back("bytes=" + Number(bytes));
+  for (const std::string &warning : capture.lines) {
+    out.push_back("warning=" + warning);
+  }
+  *failed = false;
+  return out;
+}
+
+}  // namespace
+
+extern "C" JNIEXPORT jobjectArray JNICALL
+Java_com_m5dev_gttdroid_native_GttNative_zipFindStation(JNIEnv *env, jobject,
+                                                      jint fd, jstring code,
+                                                      jstring extension,
+                                                      jlong op_handle) {
+  Op *op = OpOf(op_handle);
+  std::atomic<bool> *cancel = op ? &op->cancel : nullptr;
+  gtt_error err{};
+  gtt_stream *stream = FdStreamOpen(fd, false, cancel, nullptr, &err);
+  if (stream == nullptr) {
+    ThrowGtt(env, err);
+    return nullptr;
+  }
+  gtt_zip *zip = nullptr;
+  gtt_status status = gtt_zip_open(stream, 0, &zip, &err);
+  if (status != GTT_OK) {
+    gtt_stream_close(stream);
+    ThrowGtt(env, err);
+    return nullptr;
+  }
+
+  const gtt_zip_entry *entry = gtt_zip_find_station(
+      zip, ToStd(env, code).c_str(), ToStd(env, extension).c_str());
+  std::vector<std::string> out;
+  out.push_back(entry != nullptr ? "found=1" : "found=0");
+  out.push_back("entries=" +
+                Number(static_cast<std::int64_t>(gtt_zip_count(zip))));
+  if (entry != nullptr) {
+    out.push_back("name=" + std::string(entry->name));
+    out.push_back("offset=" +
+                  Number(static_cast<std::int64_t>(entry->data_offset)));
+    out.push_back("size=" +
+                  Number(static_cast<std::int64_t>(entry->compressed_size)));
+    out.push_back("method=" + Number(entry->method));
+  } else {
+    /* Show what the OBB does contain, so a weird layout is diagnosable. */
+    const char *samples[10];
+    const size_t found = gtt_zip_collect_stream_samples(zip, samples, 10);
+    for (size_t i = 0; i < found; ++i) {
+      out.push_back("sample=" + std::string(samples[i]));
+    }
+  }
+  gtt_zip_close(zip);
+  gtt_stream_close(stream);
+  return NewStringArray(env, out);
+}
+
+extern "C" JNIEXPORT jobjectArray JNICALL
+Java_com_m5dev_gttdroid_native_GttNative_oswRebuildFromObb(
+    JNIEnv *env, jobject, jint obb_fd, jstring entry_name, jstring tracks_dir,
+    jint osw_fd, jint idx_fd, jlong min_size, jboolean strip_id3,
+    jlong op_handle, jobject listener) {
+  Op *op = OpOf(op_handle);
+  std::atomic<bool> *cancel = op ? &op->cancel : nullptr;
+  JniProgress progress(env, listener);
+  ObbStation station;
+  if (!OpenObbStation(env, obb_fd, ToStd(env, entry_name), cancel, &station)) {
+    return nullptr;
+  }
+  bool failed = true;
+  std::vector<std::string> out =
+      RebuildTo(env, station.osw, ToStd(env, tracks_dir), osw_fd, idx_fd,
+                min_size, strip_id3, cancel, &progress, &failed);
+  CloseObbStation(&station);
+  if (failed) {
+    return nullptr;
+  }
+  return NewStringArray(env, out);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_m5dev_gttdroid_native_GttNative_oswEstimate(JNIEnv *env, jobject,
+                                                   jint fd, jint idx_fd,
+                                                   jstring tracks_dir,
+                                                   jlong min_size,
+                                                   jlong op_handle) {
+  Op *op = OpOf(op_handle);
+  OsuPair pair;
+  if (!OpenOsu(env, fd, idx_fd, op ? &op->cancel : nullptr, &pair)) {
+    return nullptr;
+  }
+  gtt_osw_rebuild_options options;
+  gtt_osw_rebuild_options_init(&options);
+  if (min_size > 0) {
+    options.replace_min_size = static_cast<std::uint64_t>(min_size);
+  }
+  gtt_osw_rebuild_estimate estimate{};
+  gtt_error err{};
+  const gtt_status status = gtt_osw_rebuild_estimate_bytes(
+      pair.handle, ToStd(env, tracks_dir).c_str(), &options, &estimate, &err);
+  CloseOsu(&pair);
+  if (status != GTT_OK) {
+    ThrowGtt(env, err);
+    return nullptr;
+  }
+  return env->NewStringUTF(EstimateLine(estimate).c_str());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_m5dev_gttdroid_native_GttNative_oswEstimateFromObb(
+    JNIEnv *env, jobject, jint obb_fd, jstring entry_name, jstring tracks_dir,
+    jlong min_size, jlong op_handle) {
+  Op *op = OpOf(op_handle);
+  ObbStation station;
+  if (!OpenObbStation(env, obb_fd, ToStd(env, entry_name),
+                      op ? &op->cancel : nullptr, &station)) {
+    return nullptr;
+  }
+  gtt_osw_rebuild_options options;
+  gtt_osw_rebuild_options_init(&options);
+  if (min_size > 0) {
+    options.replace_min_size = static_cast<std::uint64_t>(min_size);
+  }
+  gtt_osw_rebuild_estimate estimate{};
+  gtt_error err{};
+  const gtt_status status = gtt_osw_rebuild_estimate_bytes(
+      station.osw, ToStd(env, tracks_dir).c_str(), &options, &estimate, &err);
+  CloseObbStation(&station);
+  if (status != GTT_OK) {
+    ThrowGtt(env, err);
+    return nullptr;
+  }
+  return env->NewStringUTF(EstimateLine(estimate).c_str());
 }
 
 extern "C" JNIEXPORT jlongArray JNICALL

@@ -37,6 +37,19 @@ object GttNative {
 
     external fun zipList(fd: Int, op: Long): Array<Array<String>>
 
+    /**
+     * Finds a station inside an OBB without assuming one exact path.
+     * Returns `found=0|1`, `entries=`, and either `name=`, `offset=`, `size=`,
+     * `method=` or up to ten `sample=<path>` lines for diagnostics.
+     * [extension] is "osw" or "osw.idx".
+     */
+    external fun zipFindStation(
+        fd: Int,
+        code: String,
+        extension: String,
+        op: Long,
+    ): Array<String>
+
     external fun zipReplace(
         fd: Int,
         entry: String,
@@ -93,6 +106,44 @@ object GttNative {
         op: Long,
         listener: ProgressListener?,
     ): Array<String>
+
+    /**
+     * Rebuilds a station that lives inside an OBB entry, reading it through a
+     * byte-range window: the .osw is never extracted to a temporary file.
+     * Returns the same lines as [oswRebuild].
+     */
+    external fun oswRebuildFromObb(
+        obbFd: Int,
+        entryName: String,
+        tracksDir: String,
+        oswFd: Int,
+        outIdxFd: Int,
+        minSize: Long,
+        stripId3: Boolean,
+        op: Long,
+        listener: ProgressListener?,
+    ): Array<String>
+
+    /**
+     * Exact size of the archive an install would write, as
+     * `osw=|idx=|replaced=|entries=|fits=`.
+     */
+    external fun oswEstimate(
+        fd: Int,
+        idxFd: Int,
+        tracksDir: String,
+        minSize: Long,
+        op: Long,
+    ): String
+
+    /** [oswEstimate] for a station stored inside an OBB entry. */
+    external fun oswEstimateFromObb(
+        obbFd: Int,
+        entryName: String,
+        tracksDir: String,
+        minSize: Long,
+        op: Long,
+    ): String
 
     /** Returns [unpackedCount, totalBytes]. */
     external fun oswUnpack(

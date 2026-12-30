@@ -152,12 +152,30 @@ Details that matter when the result is dropped into
 * replacement is round-robin in directory order, so N tracks fill N slots and
   then repeat; nothing is duplicated when the folder holds fewer tracks than
   slots -- the first tracks are reused, which keeps every slot playable;
+* **slots share payloads** (`dedupe_tracks`, default on): a track written for
+  one slot is not written again when a later slot reuses it. Both entries carry
+  the same `(offset, size)` in the `.idx`. This is what keeps a station built
+  from one 53 MB compilation at ~53 MB instead of ~860 MB (16 slots x 53 MB),
+  which is the difference between fitting on a 1,4 GB-free phone and filling
+  its storage. A reader must therefore never assume offsets are ascending or
+  unique -- the format itself is a plain `(offset, size)` table, so this is
+  legal, and both gtt-core and the game read entries by offset;
+* `gtt_osw_rebuild_estimate_bytes()` (CLI: `gtt-cli osw estimate`) returns the
+  exact `osw_bytes`, `idx_bytes`, `replaced` and `entries` the rebuild will
+  produce, reading only track headers. The app shows that as
+  `~68 MB needed - 1.4 GB free` before writing anything;
 * `strip_id3` defaults to **on**: ID3v2 (header + frames + optional footer) and
   the 128-byte ID3v1 tail are removed before the payload is written, so tagged
   MP3s from music libraries play correctly in the game;
 * the archive is streamed: nothing larger than the 64 KiB copy buffer plus one
   track header is held in memory, which is what makes the 53,6 MB / 1,4 GB-free
   phone case work;
+* the source can be read straight out of `main.*.obb`: open the OBB, find the
+  entry with `gtt_zip_find_station()` (case- and separator-insensitive, tries
+  `audio/streams/<code>.osw`, then `streams/<code>.osw`, then a root-level
+  `<code>.osw`), wrap `(data_offset, size)` in `gtt_stream_window_open()` and
+  hand that window to `gtt_osw_open_zip()`. No temporary copy of the station is
+  ever written;
 * with `--strip-id3` the `.idx` size is the *stripped* length, so the game never
   sees the tag bytes;
 * the CLI prints one `info: slot <name> <- <track> (<n> bytes)` line per
