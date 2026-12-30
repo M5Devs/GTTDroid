@@ -76,6 +76,24 @@ object GttNative {
         listener: ProgressListener?,
     ): Array<String>
 
+    /**
+     * Rebuilds a station archive: entries >= [minSize] are replaced
+     * round-robin by the tracks in [tracksDir], smaller ones are kept.
+     * Pass [idxFd] = -1 for a vanilla OBB archive without an .idx.
+     * Returns lines: replaced=, entries=, bytes=, warning=...
+     */
+    external fun oswRebuild(
+        fd: Int,
+        idxFd: Int,
+        tracksDir: String,
+        oswFd: Int,
+        outIdxFd: Int,
+        minSize: Long,
+        stripId3: Boolean,
+        op: Long,
+        listener: ProgressListener?,
+    ): Array<String>
+
     /** Returns [unpackedCount, totalBytes]. */
     external fun oswUnpack(
         fd: Int,
@@ -86,7 +104,7 @@ object GttNative {
         listener: ProgressListener?,
     ): LongArray
 
-    /** Returns "kind|channels|sampleRate|bitrate|hasId3|isVbr". */
+    /** Returns "kind|channels|sampleRate|bitrate|hasId3|isVbr|hasFrame". */
     external fun audioProbe(fd: Int, name: String): String
 
     external fun radioWriteConfig(

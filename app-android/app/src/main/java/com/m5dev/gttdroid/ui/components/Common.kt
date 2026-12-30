@@ -8,8 +8,8 @@
 package com.m5dev.gttdroid.ui.components
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.AssistChip
 import androidx.compose.ui.res.stringResource
 import com.m5dev.gttdroid.R
@@ -96,13 +96,17 @@ fun KeyValueRow(label: String, value: String, valueColor: Color? = null) {
 }
 
 @Composable
-fun StatusPill(text: String, positive: Boolean) {
-    val container = if (positive) {
-        MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f)
-    } else {
-        MaterialTheme.colorScheme.error.copy(alpha = 0.16f)
+fun StatusPill(text: String, positive: Boolean, warning: Boolean = false) {
+    val container = when {
+        warning -> WarningContainer
+        positive -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f)
+        else -> MaterialTheme.colorScheme.error.copy(alpha = 0.16f)
     }
-    val content = if (positive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error
+    val content = when {
+        warning -> WarningAccent
+        positive -> MaterialTheme.colorScheme.secondary
+        else -> MaterialTheme.colorScheme.error
+    }
     Card(colors = CardDefaults.cardColors(containerColor = container)) {
         Text(
             text = text,
@@ -242,6 +246,7 @@ fun PathField(
 }
 
 /** Direct-path shortcuts, shown when the SAF picker cannot be used. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun QuickPathPicks(onPick: (String) -> Unit, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -250,11 +255,10 @@ fun QuickPathPicks(onPick: (String) -> Unit, modifier: Modifier = Modifier) {
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             PathCheck.quickPicks().forEach { pick ->
                 AssistChip(

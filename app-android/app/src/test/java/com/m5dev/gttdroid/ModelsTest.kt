@@ -56,18 +56,24 @@ class ModelsTest {
 
     @Test
     fun audioProbeFlagsGameProblems() {
-        val monoMp3 = AudioProbe.parse("1|1|44100|128|0|0")
+        val monoMp3 = AudioProbe.parse("1|1|44100|128|0|0|1")
         assertEquals(1, monoMp3?.kind)
         assertTrue(monoMp3!!.isMono)
+        assertTrue(monoMp3.hasFrame)
         assertTrue(monoMp3.issues("track_01.mp3").isEmpty())
 
-        val stereoWithTag = AudioProbe.parse("1|2|48000|192|1|1")!!
+        /* Tagged files are cleaned while packing, so they are not a problem. */
+        val stereoWithTag = AudioProbe.parse("1|2|48000|192|1|1|1")!!
         val issues = stereoWithTag.issues("song.mp3")
         assertTrue(issues.contains(AudioIssue.STEREO))
-        assertTrue(issues.contains(AudioIssue.ID3_TAG))
         assertTrue(issues.contains(AudioIssue.VBR))
+        assertFalse(issues.contains(AudioIssue.NO_FRAME))
 
-        val wav = AudioProbe.parse("2|1|22050|0|0|0")!!
+        /* Nothing but a tag: no frame to play, and that is a real problem. */
+        val tagOnly = AudioProbe.parse("1|0|0|0|1|0|0")!!
+        assertTrue(tagOnly.issues("broken.mp3").contains(AudioIssue.NO_FRAME))
+
+        val wav = AudioProbe.parse("2|1|22050|0|0|0|0")!!
         assertTrue(wav.issues("track_01.wav").contains(AudioIssue.WAV_NOT_SFX))
         assertFalse(wav.issues("sound_01.wav").contains(AudioIssue.WAV_NOT_SFX))
 

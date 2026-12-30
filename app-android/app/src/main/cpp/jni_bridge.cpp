@@ -401,15 +401,20 @@ bool OpenOsu(JNIEnv *env, jint fd, jint idx_fd, std::atomic<bool> *cancel,
     ThrowGtt(env, err);
     return false;
   }
-  pair->idx = FdStreamOpen(idx_fd, false, cancel, nullptr, &err);
-  if (pair->idx == nullptr) {
-    gtt_stream_close(pair->osw);
-    pair->osw = nullptr;
-    ThrowGtt(env, err);
-    return false;
+  gtt_status status;
+  if (idx_fd < 0) {
+    /* Vanilla OBB stations carry no .osw.idx: read the ZIP directory. */
+    status = gtt_osw_open_zip(pair->osw, &pair->handle, &err);
+  } else {
+    pair->idx = FdStreamOpen(idx_fd, false, cancel, nullptr, &err);
+    if (pair->idx == nullptr) {
+      gtt_stream_close(pair->osw);
+      pair->osw = nullptr;
+      ThrowGtt(env, err);
+      return false;
+    }
+    status = gtt_osw_open(pair->osw, pair->idx, &pair->handle, &err);
   }
-  const gtt_status status =
-      gtt_osw_open(pair->osw, pair->idx, &pair->handle, &err);
   if (status != GTT_OK) {
     gtt_stream_close(pair->idx);
     gtt_stream_close(pair->osw);
@@ -540,6 +545,76 @@ Java_com_m5dev_gttdroid_native_GttNative_oswPackDir(
   return NewStringArray(env, out);
 }
 
+extern "C" JNIEXPORT jobjectArray JNICALL
+Java_com_m5dev_gttdroid_native_GttNative_oswRebuild(
+    JNIEnv *env, jobject, jint src_fd, jint src_idx_fd, jstring tracks_dir,
+    jint osw_fd, jint idx_fd, jlong min_size, jboolean strip_id3,
+    jlong op_handle, jobject listener) {
+  Op *op = OpOf(op_handle);
+  std::atomic<bool> *cancel = op ? &op->cancel : nullptr;
+  JniProgress progress(env, listener);
+  OsuPair pair;
+  if (!OpenOsu(env, src_fd, src_idx_fd, cancel, &pair)) {
+    return nullptr;
+  }
+
+  gtt_error err{};
+  gtt_stream *osw_stream = FdStreamOpen(osw_fd, true, cancel, &progress, &err);
+  if (osw_stream == nullptr) {
+    CloseOsu(&pair);
+    ThrowGtt(env, err);
+    return nullptr;
+  }
+  gtt_stream *idx_stream = FdStreamOpen(idx_fd, true, cancel, nullptr, &err);
+  if (idx_stream == nullptr) {
+    gtt_stream_close(osw_stream);
+    CloseOsu(&pair);
+    ThrowGtt(env, err);
+    return nullptr;
+  }
+
+  int64_t total = 0;
+  for (size_t i = 0; i < gtt_osw_count(pair.handle); ++i) {
+    const gtt_osw_entry *entry = gtt_osw_entry_at(pair.handle, i);
+    if (entry != nullptr) {
+      total += static_cast<int64_t>(entry->size);
+    }
+  }
+  FdStreamSetProgressTotal(osw_stream, total);
+
+  LogCapture capture;
+  gtt_osw_rebuild_options options;
+  gtt_osw_rebuild_options_init(&options);
+  options.replace_min_size = static_cast<uint64_t>(min_size);
+  options.strip_id3 = strip_id3 ? 1 : 0;
+  options.log = &CaptureLog;
+  options.log_user = &capture;
+
+  uint32_t replaced = 0;
+  const gtt_status status =
+      gtt_osw_rebuild(pair.handle, ToStd(env, tracks_dir).c_str(), osw_stream,
+                      idx_stream, &options, &replaced, &err);
+  int64_t bytes = 0;
+  gtt_stream_size(osw_stream, &bytes);
+  const size_t entries = gtt_osw_count(pair.handle);
+  gtt_stream_close(idx_stream);
+  gtt_stream_close(osw_stream);
+  CloseOsu(&pair);
+  if (status != GTT_OK) {
+    ThrowGtt(env, err);
+    return nullptr;
+  }
+
+  std::vector<std::string> out;
+  out.push_back("replaced=" + Number(static_cast<std::int64_t>(replaced)));
+  out.push_back("entries=" + Number(static_cast<std::int64_t>(entries)));
+  out.push_back("bytes=" + Number(bytes));
+  for (const std::string &warning : capture.lines) {
+    out.push_back("warning=" + warning);
+  }
+  return NewStringArray(env, out);
+}
+
 extern "C" JNIEXPORT jlongArray JNICALL
 Java_com_m5dev_gttdroid_native_GttNative_oswUnpack(
     JNIEnv *env, jobject, jint fd, jint idx_fd, jstring dst_dir,
@@ -591,7 +666,8 @@ Java_com_m5dev_gttdroid_native_GttNative_audioProbe(JNIEnv *env, jobject, jint f
   std::string out = Number(info.kind) + "|" + Number(info.channels) + "|" +
                     Number(info.sample_rate) + "|" + Number(info.bitrate_kbps) +
                     "|" + (info.has_id3 ? "1" : "0") + "|" +
-                    (info.is_vbr ? "1" : "0");
+                    (info.is_vbr ? "1" : "0") + "|" +
+                    (info.has_frame ? "1" : "0");
   return env->NewStringUTF(out.c_str());
 }
 

@@ -20,8 +20,8 @@ gtt-core (zip_obb, osw, audio probe)   gtt-radio-plugin/core (scan, manifest, co
 | Screen | What it does |
 |---|---|
 | Home | Finds the GTA: SA data/OBB/mods folders, shows free space, plugin state and the Shizuku status with install/setup/grant actions. |
-| Radio Studio | Scans a folder (direct path or SAF copy), probes MP3/WAV headers, packs `.osw` + `.osw.idx`, exports both through SAF, keeps a `.bak` of the previous archive. |
-| Custom Radio | Writes `gtt_radio.ini` for the AML plugin: station name, game-readable folder, icon, volume, recursive scan, autostart and the three playback modes (`random`, `sequential`, `radio`). The playback chips are the only switch for shuffling — they set `shuffle = (playback == "random")`, so the INI can never hold two contradicting values. Installs the file directly or through Shizuku. |
+| Radio Studio | Three steps: pick music, pick a station, install. It rebuilds the vanilla `<CODE>.osw` (from `files/audio/STREAMS` or `main.*.obb`) so only the large music slots change, keeps DJ/jingle entries byte-identical, strips ID3 tags, backs the original up in app storage and writes `.osw` + `.osw.idx` back into the game. The raw pack/export workflow lives under *Advanced details*. |
+| Custom Radio | Needs the AML plugin, and says so with a *Use Radio Studio instead* button when AML is missing. Writes `gtt_radio.ini` for the AML plugin: station name, game-readable folder, icon, volume, recursive scan, autostart and the three playback modes (`random`, `sequential`, `radio`). The playback chips are the only switch for shuffling — they set `shuffle = (playback == "random")`, so the INI can never hold two contradicting values. Installs the file directly or through Shizuku. |
 | OBB Patcher | Lists STORE entries of an OBB, replaces one in place, extracts one, or compacts into a new file. Deflated/encrypted/ZIP64 entries are reported, never modified. |
 | About | Versions, license, links. |
 
@@ -83,6 +83,30 @@ dialog; `GttApplication` installs a default uncaught-exception handler that
 writes `filesDir/crash_last.txt` before the process dies, and the next launch
 shows that report.
 
+### Radio Studio: the three-tap install
+
+1. **Pick your music** — SAF folder (copied to a cache working set) or a typed
+   direct path. Tracks show a state, never a scary warning: `Ready`,
+   `Auto-cleaned (ID3)`, or `Unreadable file`.
+2. **Choose a station** — the eleven vanilla SA stations with localized names;
+   Radio Los Santos is preselected and marked *Recommended*. The police radio
+   (`AA`) is deliberately absent because overwriting it breaks the wanted
+   level dispatch.
+3. **Install** — free-space is checked first (`~X needed · Y free`, plus the
+   size of the backup copy). Failures are actionable: *game has not unpacked
+   its audio yet* or *Android blocked the write, grant access below*, each with
+   a one-tap fix. Success shows a success card with *Open GTA: SA* and
+   *Restore original radio*.
+
+`RadioInstaller` resolves the original in this order: `files/audio/STREAMS`
+(direct path, then the persisted SAF tree) and last the OBB through
+`ParcelFileDescriptor`. Writes go to the direct directory when it is writable,
+otherwise through the SAF tree the user granted once
+(`Android/data/com.rockstargames.gtasa/files`). Originals are copied into
+`filesDir/station_backup/<CODE>/` together with a `state.txt` marker, which is
+what "Restore original radio" uses to put the file back — or to delete the
+override when the station had no file before.
+
 ### RTL and BiDi
 
 Paths, package ids, file names and sizes are rendered through `LtrText` /
@@ -108,7 +132,10 @@ copies to keep in sync.
 ## Localization
 
 Every user-facing string lives in `res/values/strings.xml` (English) and
-`res/values-ar/strings.xml` (Arabic); the two files must keep identical keys.
+`res/values-ar/strings.xml` (Arabic); the two files must keep identical keys,
+and `StringParityTest` enforces it (keys, plurals and `%1$s` placeholders) on
+every JVM test run. Counts use `<plurals>` — Arabic has six quantity forms, so
+`"1 tracks"` cannot reappear.
 Arabic strings embed `\u2066`/`\u2069` around Latin technical fragments so the
 rendered order matches the source order.
 

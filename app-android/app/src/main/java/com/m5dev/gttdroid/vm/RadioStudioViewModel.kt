@@ -12,19 +12,27 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.m5dev.gttdroid.data.Prefs
+import com.m5dev.gttdroid.R
 import com.m5dev.gttdroid.data.PathCheck
 import com.m5dev.gttdroid.data.PathReport
+import com.m5dev.gttdroid.data.Prefs
+import com.m5dev.gttdroid.data.RadioInstaller
 import com.m5dev.gttdroid.data.SafFiles
 import com.m5dev.gttdroid.data.Storage
-import com.m5dev.gttdroid.domain.AudioIssue
 import com.m5dev.gttdroid.domain.AudioProbe
+import com.m5dev.gttdroid.domain.DEFAULT_STATION_CODE
+import com.m5dev.gttdroid.domain.GTA_STATIONS
 import com.m5dev.gttdroid.domain.PackOutcome
 import com.m5dev.gttdroid.domain.RadioDiff
 import com.m5dev.gttdroid.domain.ScanReport
+import com.m5dev.gttdroid.domain.SpacePlan
 import com.m5dev.gttdroid.domain.TrackInfo
-import com.m5dev.gttdroid.domain.hasEnoughSpace
+import com.m5dev.gttdroid.domain.TrackState
 import com.m5dev.gttdroid.domain.progressFraction
+import com.m5dev.gttdroid.domain.spacePlan
+import com.m5dev.gttdroid.domain.stationByCode
+import com.m5dev.gttdroid.domain.stationOrDefault
+import com.m5dev.gttdroid.domain.trackState
 import com.m5dev.gttdroid.native.GttNative
 import com.m5dev.gttdroid.native.GttResult
 import com.m5dev.gttdroid.native.ProgressListener
@@ -43,17 +51,33 @@ import java.io.File
 data class TrackRow(
     val info: TrackInfo,
     val probe: AudioProbe?,
-    val issues: List<AudioIssue>,
+    val state: TrackState,
+)
+
+/** Everything the success card needs; the strings are resolved by the UI. */
+data class ApplySuccess(
+    val stationCode: String,
+    val installed: Boolean,
+    val replaced: Int,
+    val entries: Int,
+    val bytes: Long,
 )
 
 data class StudioUi(
     val sourcePath: String = "",
     val tracks: List<TrackRow> = emptyList(),
     val warnings: List<String> = emptyList(),
+    val stationCode: String = DEFAULT_STATION_CODE,
+    val installedStations: Set<String> = emptySet(),
     val busy: Boolean = false,
+    val stage: RadioInstaller.Stage? = null,
     val progress: Float? = null,
     val message: String? = null,
     val error: String? = null,
+    val errorKey: RadioInstaller.Failure? = null,
+    val success: ApplySuccess? = null,
+    val needsGameAccess: Boolean = false,
+    val space: SpacePlan? = null,
     val outputPath: String? = null,
     val idxPath: String? = null,
     val backupPath: String? = null,
@@ -62,12 +86,17 @@ data class StudioUi(
     val checking: Boolean = false,
     val pathReport: PathReport? = null,
     val pickerFallback: Boolean = false,
-)
+) {
+    val trackBytes: Long get() = tracks.sumOf { it.info.size }
+    val cleanedCount: Int get() = tracks.count { it.state == TrackState.AUTO_CLEANED }
+    val unreadableCount: Int get() = tracks.count { it.state == TrackState.UNREADABLE }
+}
 
 class RadioStudioViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = Prefs(application)
+    private val installer = RadioInstaller(application, prefs)
     private val manifestFile = File(application.filesDir, "radio_manifest.txt")
-    private val _ui = MutableStateFlow(StudioUi())
+    private val _ui = MutableStateFlow(StudioUi(stationCode = prefs.studioStation))
     val ui: StateFlow<StudioUi> = _ui.asStateFlow()
     private var job: Job? = null
 
@@ -75,15 +104,15 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
         val saved = prefs.studioFolder
         if (saved.isNotBlank()) {
             _ui.update { it.copy(sourcePath = saved) }
-            detectChanges()
         }
     }
 
     fun cancel() {
         job?.cancel()
+        _ui.update { it.copy(busy = false, stage = null, progress = null) }
     }
 
-    /** Called when the screen opens; refreshes the change banner cheaply. */
+    /** Called when the screen opens; refreshes cheap, cached state only. */
     fun onOpen() {
         if (_ui.value.sourcePath.isBlank()) {
             val saved = prefs.studioFolder
@@ -91,27 +120,61 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
                 _ui.update { it.copy(sourcePath = saved) }
             }
         }
+        val station = stationOrDefault(_ui.value.stationCode)
+        _ui.update {
+            it.copy(
+                stationCode = station.code,
+                installedStations = installedStations(),
+                space = currentSpace(it),
+            )
+        }
         if (_ui.value.sourcePath.isNotBlank()) {
             detectChanges()
         }
     }
 
+    fun selectStation(code: String) {
+        if (stationByCode(code) == null) return
+        prefs.studioStation = code
+        _ui.update { it.copy(stationCode = code, space = currentSpace(it)) }
+    }
+
+    fun clearSuccess() {
+        _ui.update { it.copy(success = null) }
+    }
+
+    /** Remembers the SAF tree picked for the game's `files` directory. */
+    fun setGameTree(uri: Uri) {
+        SafFiles.takePersistable(getApplication(), uri, write = true)
+        prefs.gameFilesUri = uri.toString()
+        _ui.update {
+            it.copy(
+                needsGameAccess = false,
+                message = getApplication<Application>().getString(R.string.game_folder_granted),
+                space = currentSpace(it),
+            )
+        }
+    }
+
+    private fun installedStations(): Set<String> = GTA_STATIONS
+        .map { it.code }
+        .filterTo(mutableSetOf()) { installer.isInstalled(it) }
+
+    private fun currentSpace(state: StudioUi): SpacePlan {
+        val target = installer.streamsDir() ?: getApplication<Application>().cacheDir
+        val free = Storage.freeBytes(target.absolutePath)
+        val backup = installer.backupBytes(state.stationCode)
+        return spacePlan(state.trackBytes, free, backup)
+    }
+
     /** Manifest-only diff: no audio probing, no packing. */
     fun detectChanges() {
         val path = _ui.value.sourcePath
-        if (path.isBlank()) {
-            return
-        }
+        if (path.isBlank()) return
         job = viewModelScope.launch {
             _ui.update { it.copy(checking = true) }
             val diff = detectInternal(path)
-            _ui.update {
-                it.copy(
-                    checking = false,
-                    diff = diff,
-                    error = diff?.error ?: it.error,
-                )
-            }
+            _ui.update { it.copy(checking = false, diff = diff, error = diff?.error ?: it.error) }
         }
     }
 
@@ -122,24 +185,18 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
         val result = withContext(Dispatchers.IO) {
             runGtt {
                 RadioDiff.parse(
-                    GttNative.radioRescan(
-                        path,
-                        manifestFile.absolutePath,
-                        true,
-                        writeManifest,
-                    ),
+                    GttNative.radioRescan(path, manifestFile.absolutePath, true, writeManifest),
                 )
             }
         }
-        return when (result) {
-            is GttResult.Ok -> result.value
-            is GttResult.Err -> null
-        }
+        return (result as? GttResult.Ok)?.value
     }
 
     fun importTree(uri: Uri) {
         job = viewModelScope.launch {
-            _ui.update { it.copy(busy = true, error = null, message = null, pickerFallback = false) }
+            _ui.update {
+                it.copy(busy = true, error = null, message = null, pickerFallback = false)
+            }
             val destination = File(
                 getApplication<Application>().cacheDir,
                 "studio/${System.currentTimeMillis()}",
@@ -148,8 +205,6 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
                 SafFiles.copyTree(getApplication(), uri, destination)
             }
             if (copy.files.isEmpty()) {
-                /* ColorOS and some document providers hand back a URI that is
-                 * not a tree: offer the direct path instead of failing. */
                 _ui.update {
                     it.copy(
                         busy = false,
@@ -193,7 +248,15 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
 
     private suspend fun scanInternal(path: String) {
         prefs.studioFolder = path
-        _ui.update { it.copy(busy = true, error = null, sourcePath = path, tracks = emptyList()) }
+        _ui.update {
+            it.copy(
+                busy = true,
+                error = null,
+                success = null,
+                sourcePath = path,
+                tracks = emptyList(),
+            )
+        }
         val report = withContext(Dispatchers.IO) {
             runGtt { ScanReport.parse(GttNative.radioScan(path, true)) }
         }
@@ -213,7 +276,7 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
                         busy = false,
                         tracks = rows,
                         warnings = parsed.warnings,
-                        message = "${rows.size} tracks",
+                        space = currentSpace(it.copy(tracks = rows)),
                     )
                 }
                 val diff = detectInternal(path)
@@ -228,40 +291,123 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
                 AudioProbe.parse(GttNative.audioProbe(pfd.fd, info.name))
             }
         }.getOrNull()
-        return TrackRow(info, probe, probe?.issues(info.name) ?: emptyList())
-    }
-
-    fun pack() {
-        job = viewModelScope.launch { packInternal() }
+        return TrackRow(info, probe, trackState(probe))
     }
 
     /**
-     * One-tap "Scan & Update Radio": diff first, then rescan and repack only
-     * when the folder actually changed (Vanilla OSW repack only when needed).
+     * One tap: rebuild the vanilla station around the picked tracks and write
+     * it into the game, keeping DJ / jingle slots untouched.
      */
-    fun updateRadio() {
+    fun apply() {
+        if (job?.isActive == true) return
         job = viewModelScope.launch {
-            val path = _ui.value.sourcePath
-            if (path.isBlank()) {
+            val state = _ui.value
+            if (state.sourcePath.isBlank() || state.tracks.isEmpty()) {
                 _ui.update { it.copy(error = "Pick a folder with audio files first") }
                 return@launch
             }
-            _ui.update { it.copy(checking = true, error = null, message = null) }
-            val diff = detectInternal(path)
-            if (diff == null || !diff.changed) {
+            val station = stationOrDefault(state.stationCode)
+            val space = currentSpace(state)
+            if (!space.ok) {
                 _ui.update {
                     it.copy(
-                        checking = false,
-                        diff = diff,
-                        message = "Radio is up to date",
+                        error = "Not enough free space: need ${space.neededBytes} bytes, " +
+                            "have ${space.freeBytes}",
+                        space = space,
                     )
                 }
                 return@launch
             }
-            _ui.update { it.copy(checking = false) }
-            scanInternal(path)
-            packInternal()
+            _ui.update {
+                it.copy(
+                    busy = true,
+                    error = null,
+                    errorKey = null,
+                    message = null,
+                    success = null,
+                    stage = RadioInstaller.Stage.EXTRACTING,
+                    progress = 0f,
+                    space = space,
+                    needsGameAccess = false,
+                )
+            }
+            try {
+                val result = installer.apply(
+                    code = station.code,
+                    tracksDir = state.sourcePath,
+                    obbUri = prefs.obbUri?.let { Uri.parse(it) },
+                    onStage = { stage -> _ui.update { it.copy(stage = stage) } },
+                    onProgress = { done, total ->
+                        _ui.update { it.copy(progress = progressFraction(done, total)) }
+                    },
+                )
+                _ui.update {
+                    it.copy(
+                        busy = false,
+                        stage = null,
+                        progress = 1f,
+                        success = ApplySuccess(
+                            stationCode = station.code,
+                            installed = result.installed,
+                            replaced = result.replaced,
+                            entries = result.entries,
+                            bytes = result.bytes,
+                        ),
+                        installedStations = installedStations(),
+                        warnings = result.warnings,
+                        needsGameAccess = !result.installed,
+                        space = currentSpace(it),
+                    )
+                }
+            } catch (error: RadioInstaller.InstallException) {
+                _ui.update {
+                    it.copy(
+                        busy = false,
+                        stage = null,
+                        progress = null,
+                        errorKey = error.failure,
+                        needsGameAccess = error.failure == RadioInstaller.Failure.WRITE_FAILED,
+                    )
+                }
+            } catch (error: Throwable) {
+                _ui.update {
+                    it.copy(
+                        busy = false,
+                        stage = null,
+                        progress = null,
+                        error = error.message ?: error.toString(),
+                    )
+                }
+            }
         }
+    }
+
+    /** Removes the override (or puts the backed-up original back). */
+    fun restore() {
+        if (job?.isActive == true) return
+        job = viewModelScope.launch {
+            val code = stationOrDefault(_ui.value.stationCode).code
+            _ui.update { it.copy(busy = true, error = null, success = null) }
+            val ok = installer.restore(code)
+            _ui.update {
+                it.copy(
+                    busy = false,
+                    installedStations = installedStations(),
+                    message = if (ok) {
+                        getApplication<Application>().getString(R.string.restore_done)
+                    } else {
+                        null
+                    },
+                    error = if (ok) null else "Nothing to restore for this station",
+                )
+            }
+        }
+    }
+
+    /** Advanced: writes a plain archive into the app folder for manual use. */
+    fun pack() {
+        if (job?.isActive == true) return
+        job = viewModelScope.launch { packInternal() }
     }
 
     private suspend fun packInternal(): Boolean {
@@ -274,20 +420,13 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
         val context = getApplication<Application>()
         val outputDir = File(context.getExternalFilesDir(null) ?: context.filesDir, "GTTDroid/out")
         outputDir.mkdirs()
-        val base = File(state.sourcePath).name.ifBlank { "GTTD" }
+        val base = stationOrDefault(state.stationCode).code
         val oswFile = File(outputDir, "$base.osw")
         val idxFile = File(outputDir, "$base.osw.idx")
 
-        val needed = state.tracks.sumOf { it.info.size }
-        val free = Storage.freeBytesFor(oswFile)
-        if (!hasEnoughSpace(free, needed)) {
-            _ui.update {
-                it.copy(
-                    busy = false,
-                    progress = null,
-                    error = "Not enough free space: need ${needed / (1024 * 1024)} MB",
-                )
-            }
+        val space = currentSpace(state)
+        if (!space.ok) {
+            _ui.update { it.copy(busy = false, progress = null, error = "Not enough free space") }
             return false
         }
 
@@ -307,26 +446,10 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
         }
         val result = runGtt {
             withNativeOp { op ->
-                ParcelFileDescriptor.open(
-                    oswFile,
-                    ParcelFileDescriptor.MODE_CREATE or
-                        ParcelFileDescriptor.MODE_READ_WRITE or
-                        ParcelFileDescriptor.MODE_TRUNCATE,
-                ).use { oswPfd ->
-                    ParcelFileDescriptor.open(
-                        idxFile,
-                        ParcelFileDescriptor.MODE_CREATE or
-                            ParcelFileDescriptor.MODE_READ_WRITE or
-                            ParcelFileDescriptor.MODE_TRUNCATE,
-                    ).use { idxPfd ->
+                openRw(oswFile).use { oswPfd ->
+                    openRw(idxFile).use { idxPfd ->
                         PackOutcome.parse(
-                            GttNative.oswPackDir(
-                                state.sourcePath,
-                                oswPfd.fd,
-                                idxPfd.fd,
-                                op,
-                                listener,
-                            ),
+                            GttNative.oswPackDir(state.sourcePath, oswPfd.fd, idxPfd.fd, op, listener),
                         )
                     }
                 }
@@ -344,7 +467,6 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
                 false
             }
             is GttResult.Ok -> {
-                /* The pack succeeded: this folder is now the synced baseline. */
                 val synced = detectInternal(state.sourcePath, writeManifest = true)
                 _ui.update {
                     it.copy(
@@ -354,7 +476,6 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
                         idxPath = idxFile.absolutePath,
                         backupPath = backup?.absolutePath,
                         outcome = result.value,
-                        message = "Packed ${result.value.count} tracks (${result.value.bytes} bytes)",
                         warnings = result.value.warnings,
                         diff = synced,
                     )
@@ -363,6 +484,13 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
             }
         }
     }
+
+    private fun openRw(file: File): ParcelFileDescriptor = ParcelFileDescriptor.open(
+        file,
+        ParcelFileDescriptor.MODE_CREATE or
+            ParcelFileDescriptor.MODE_READ_WRITE or
+            ParcelFileDescriptor.MODE_TRUNCATE,
+    )
 
     fun restoreBackup() {
         val state = _ui.value

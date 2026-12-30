@@ -46,16 +46,19 @@ data class OsuEntryInfo(
             if (row.size < 4) return null
             val offset = row[1].toLongOrNull() ?: return null
             val size = row[2].toLongOrNull() ?: return null
-            val crc = row[3].toLongOrNull() ?: return null
+            val crc = row[3].toLongOrNull()
             return OsuEntryInfo(row[0], offset, size, if (crc != null && crc >= 0) crc else null)
         }
     }
 }
 
+/**
+ * Real problems only: ID3 tags are stripped while packing, so they are not
+ * listed here and never turn a chip red.
+ */
 enum class AudioIssue {
     NOT_AUDIO,
     STEREO,
-    ID3_TAG,
     NO_FRAME,
     VBR,
     WAV_NOT_SFX,
@@ -68,6 +71,7 @@ data class AudioProbe(
     val bitrateKbps: Int,
     val hasId3: Boolean,
     val isVbr: Boolean,
+    val hasFrame: Boolean,
 ) {
     val isMono: Boolean get() = channels == 1
 
@@ -79,8 +83,7 @@ data class AudioProbe(
             return issues
         }
         if (channels > 1) issues += AudioIssue.STEREO
-        if (hasId3) issues += AudioIssue.ID3_TAG
-        if (kind == 1 && channels == 0) issues += AudioIssue.NO_FRAME
+        if (kind == 1 && !hasFrame) issues += AudioIssue.NO_FRAME
         if (isVbr) issues += AudioIssue.VBR
         val base = fileName.substringAfterLast('/')
         if (kind == 2 && !base.startsWith("sound_", ignoreCase = true)) {
@@ -92,7 +95,7 @@ data class AudioProbe(
     companion object {
         fun parse(raw: String): AudioProbe? {
             val parts = raw.split('|')
-            if (parts.size != 6) return null
+            if (parts.size < 6) return null
             val values = parts.map { it.toIntOrNull() ?: return null }
             return AudioProbe(
                 kind = values[0],
@@ -101,6 +104,7 @@ data class AudioProbe(
                 bitrateKbps = values[3],
                 hasId3 = values[4] != 0,
                 isVbr = values[5] != 0,
+                hasFrame = if (values.size > 6) values[6] != 0 else values[1] > 0,
             )
         }
     }

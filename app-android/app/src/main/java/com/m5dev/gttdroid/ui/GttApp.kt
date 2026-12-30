@@ -142,7 +142,9 @@ fun GttApp() {
                 )
             }
             composable("studio") { RadioStudioScreen() }
-            composable("custom") { CustomRadioScreen() }
+            composable("custom") {
+                CustomRadioScreen(onUseStudio = { navController.navigate("studio") })
+            }
             composable("obb") { ObbScreen() }
             composable("about") {
                 AboutScreen(onOpenUrl = { url -> ShizukuSupport.openUrl(context, url) })

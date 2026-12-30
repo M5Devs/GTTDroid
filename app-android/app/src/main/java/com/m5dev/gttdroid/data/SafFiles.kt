@@ -226,6 +226,98 @@ object SafFiles {
         false
     }
 
+    /**
+     * Writes [source] to `<tree>/<relativePath>`, creating the directories in
+     * between. Used to install `<code>.osw` under
+     * `audio/STREAMS/` on Android 11+, where the game directory is not
+     * reachable through a plain path.
+     */
+    fun writeFileUnder(
+        context: Context,
+        treeUri: Uri,
+        relativePath: String,
+        source: File,
+        mimeType: String = "application/octet-stream",
+    ): Boolean {
+        return try {
+            val parts = relativePath.split('/').filter { it.isNotBlank() }
+            if (parts.isEmpty()) return false
+            val root = DocumentFile.fromTreeUri(context, treeUri) ?: return false
+            takePersistable(context, treeUri, write = true)
+            var dir = root
+            for (segment in parts.dropLast(1)) {
+                val next = dir.findFile(segment) ?: dir.createDirectory(segment)
+                dir = next ?: return false
+            }
+            val name = parts.last()
+            dir.findFile(name)?.delete()
+            val target = dir.createFile(mimeType, name) ?: return false
+            copyFileToUri(context, source, target.uri)
+        } catch (e: Throwable) {
+            ErrorCenter.report("Folder write", e)
+            false
+        }
+    }
+
+    /** Copies `<tree>/<relativePath>` into [destination]; false when absent. */
+    fun copyUnderToFile(
+        context: Context,
+        treeUri: Uri,
+        relativePath: String,
+        destination: File,
+    ): Boolean {
+        return try {
+            var dir: DocumentFile? = DocumentFile.fromTreeUri(context, treeUri)
+            val parts = relativePath.split('/').filter { it.isNotBlank() }
+            if (parts.isEmpty()) return false
+            for (segment in parts.dropLast(1)) {
+                dir = dir?.findFile(segment) ?: return false
+            }
+            val file = dir?.findFile(parts.last()) ?: return false
+            if (!file.isFile) return false
+            destination.parentFile?.mkdirs()
+            destination.outputStream().use { output ->
+                context.contentResolver.openInputStream(file.uri)?.use { input ->
+                    input.copyTo(output, BUFFER)
+                } ?: return false
+            }
+            true
+        } catch (e: Throwable) {
+            ErrorCenter.log("SAF", "read failed: ${ErrorCenter.describe(e)}")
+            false
+        }
+    }
+
+    fun existsUnder(context: Context, treeUri: Uri, relativePath: String): Boolean {
+        return try {
+            var dir: DocumentFile? = DocumentFile.fromTreeUri(context, treeUri)
+            val parts = relativePath.split('/').filter { it.isNotBlank() }
+            if (parts.isEmpty()) return false
+            for (segment in parts.dropLast(1)) {
+                dir = dir?.findFile(segment) ?: return false
+            }
+            dir?.findFile(parts.last())?.isFile == true
+        } catch (e: Throwable) {
+            false
+        }
+    }
+
+    fun deleteUnder(context: Context, treeUri: Uri, relativePath: String): Boolean {
+        return try {
+            var dir: DocumentFile? = DocumentFile.fromTreeUri(context, treeUri)
+            val parts = relativePath.split('/').filter { it.isNotBlank() }
+            if (parts.isEmpty()) return false
+            for (segment in parts.dropLast(1)) {
+                dir = dir?.findFile(segment) ?: return false
+            }
+            val file = dir?.findFile(parts.last()) ?: return true
+            file.delete()
+        } catch (e: Throwable) {
+            ErrorCenter.log("SAF", "delete failed: ${ErrorCenter.describe(e)}")
+            false
+        }
+    }
+
     private fun sanitize(name: String): String =
         name.replace('/', '_').replace('\u0000', '_').trim().ifBlank { "file" }
 }

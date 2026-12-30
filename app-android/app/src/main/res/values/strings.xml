@@ -47,7 +47,7 @@
     <string name="home_no_assets">GTTDroid ships no game assets. Use your own legally obtained copy of GTA: San Andreas.</string>
 
     <string name="studio_title">Radio Studio</string>
-    <string name="studio_subtitle">Turn a folder of MP3/WAV files into a .osw + .osw.idx pair.</string>
+    <string name="studio_subtitle">Turn a folder of MP3/WAV files into a GTA radio archive (⁦.osw + .osw.idx⁩).</string>
     <string name="studio_source">Source folder</string>
     <string name="studio_path_label">Folder path</string>
     <string name="studio_pick_folder">Pick folder (SAF)</string>
@@ -60,8 +60,6 @@
     <string name="studio_pack">Pack .osw + .osw.idx</string>
     <string name="studio_osw">.osw file</string>
     <string name="studio_idx">.idx file</string>
-    <string name="studio_packed">Packed</string>
-    <string name="studio_packed_value">%1$d files, %2$s</string>
     <string name="studio_export">Export to folder</string>
     <string name="studio_restore">Restore backup</string>
     <string name="studio_backup_hint">The previous archive is kept as .bak before overwriting.</string>
@@ -70,7 +68,6 @@
 
     <string name="issue_not_audio">not audio</string>
     <string name="issue_stereo">stereo</string>
-    <string name="issue_id3">ID3 tag</string>
     <string name="issue_no_frame">no MP3 frame</string>
     <string name="issue_vbr">VBR</string>
     <string name="issue_wav_name">WAV not sound_*</string>
@@ -146,4 +143,67 @@
     <string name="error_last_crash">Previous session crashed</string>
     <string name="error_last_crash_body">The last run stopped unexpectedly. The report below can be copied.</string>
     <string name="error_unexpected">Unexpected error</string>
+    <string name="studio_tagline">Works right away — no root or AML needed</string>
+    <string name="custom_tagline">Requires the AML plugin</string>
+    <string name="custom_aml_missing_title">AML not detected</string>
+    <string name="custom_aml_missing_body">This screen writes an AML mod configuration, so it can only apply once AndroidModLoader is installed.</string>
+    <string name="custom_use_studio">Use Radio Studio instead</string>
+    <string name="studio_step1">1 · Pick your music</string>
+    <string name="studio_step2">2 · Choose a station</string>
+    <string name="studio_step3">3 · Install</string>
+    <string name="station_mh">Radio Los Santos</string>
+    <string name="station_ch">Playback FM</string>
+    <string name="station_co">K-Rose</string>
+    <string name="station_cr">K-DST</string>
+    <string name="station_ds">Bounce FM</string>
+    <string name="station_hc">SF-UR</string>
+    <string name="station_mr">Radio X</string>
+    <string name="station_nj">CSR 103.9</string>
+    <string name="station_re">K-Jah West</string>
+    <string name="station_rg">Master Sounds 98.3</string>
+    <string name="station_tk">WCTR</string>
+    <string name="station_recommended">Recommended</string>
+    <string name="station_badge_custom">Custom installed</string>
+    <string name="station_badge_original">Original</string>
+    <string name="apply_button">Apply to %1$s in game</string>
+    <string name="apply_space">~%1$s needed · %2$s free</string>
+    <string name="apply_space_short">Not enough free space — free up storage first</string>
+    <string name="stage_extracting">Extracting the original station…</string>
+    <string name="stage_cleaning">Cleaning MP3 tags…</string>
+    <string name="stage_installing">Installing into the game…</string>
+    <string name="success_title">Done!</string>
+    <string name="success_body">Open GTA: SA and tune to %1$s.</string>
+    <string name="success_pack_only">The archive was saved to GTTDroid/out because the game folder is not writable. Grant access below, then tap Apply again.</string>
+    <string name="open_game">Open GTA: SA</string>
+    <string name="open_game_missing">GTA: SA is not installed on this phone.</string>
+    <string name="restore_radio">Restore original radio</string>
+    <string name="restore_done">Original radio restored</string>
+    <string name="advanced_details">Advanced details</string>
+    <string name="advanced_pack">Pack only (no install)</string>
+    <string name="advanced_pack_hint">Writes a plain archive into GTTDroid/out for manual use.</string>
+    <string name="track_ready">Ready</string>
+    <string name="track_cleaned">Auto-cleaned (ID3)</string>
+    <string name="track_unreadable">Unreadable file</string>
+    <string name="tracks_cleaned_note">%1$d files carry ID3 tags that will be removed automatically.</string>
+    <string name="game_access_title">Allow access to the game folder</string>
+    <string name="game_access_body">Android 11+ hides Android/data. Pick Android/data/com.rockstargames.gtasa/files once and GTTDroid can install the station.</string>
+    <string name="game_access_button">Choose game folder</string>
+    <string name="path_empty">Type a folder path first</string>
+    <string name="path_not_found">Folder not found</string>
+    <string name="path_not_directory">This is a file, not a folder</string>
+    <string name="path_unreadable">The folder cannot be read</string>
+    <string name="path_no_audio">No audio files in this folder</string>
+    <string name="apply_ok">Installed</string>
+    <string name="apply_pack_only_badge">Saved to app folder</string>
+    <plurals name="tracks_count">
+        <item quantity="one">%d track</item>
+        <item quantity="other">%d tracks</item>
+    </plurals>
+    <plurals name="files_count">
+        <item quantity="one">%d file</item>
+        <item quantity="other">%d files</item>
+    </plurals>
+    <string name="err_no_original">GTA: SA has not unpacked its audio yet. Start the game once (or pick main.*.obb in OBB Tools), then tap Apply again.</string>
+    <string name="err_write_failed">Android blocked writing to the game folder. Grant access below, then tap Apply again — the archive is kept in GTTDroid/out.</string>
+    <string name="game_folder_granted">Game folder granted</string>
 </resources>

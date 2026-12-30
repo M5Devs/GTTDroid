@@ -44,7 +44,10 @@ import com.m5dev.gttdroid.domain.ltr
 import com.m5dev.gttdroid.vm.CustomRadioViewModel
 
 @Composable
-fun CustomRadioScreen(vm: CustomRadioViewModel = viewModel()) {
+fun CustomRadioScreen(
+    onUseStudio: () -> Unit = {},
+    vm: CustomRadioViewModel = viewModel(),
+) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val config = ui.config
 
@@ -64,16 +67,37 @@ fun CustomRadioScreen(vm: CustomRadioViewModel = viewModel()) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = stringResource(R.string.custom_title),
                     style = MaterialTheme.typography.headlineSmall,
                 )
                 Text(
-                    text = stringResource(R.string.custom_subtitle),
+                    text = stringResource(R.string.custom_tagline),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                Text(
+                    text = stringResource(R.string.custom_subtitle),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        if (!ui.pluginInstalled) {
+            item {
+                SectionCard(title = stringResource(R.string.custom_aml_missing_title)) {
+                    Text(
+                        text = stringResource(R.string.custom_aml_missing_body),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    PrimaryButton(
+                        text = stringResource(R.string.custom_use_studio),
+                        onClick = onUseStudio,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
         }
 

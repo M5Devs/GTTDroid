@@ -7,16 +7,22 @@
 
 package com.m5dev.gttdroid.ui.screens
 
+import android.content.Context
+import android.content.Intent
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,15 +31,26 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.m5dev.gttdroid.R
+import com.m5dev.gttdroid.data.GamePaths
+import com.m5dev.gttdroid.data.RadioInstaller
+import com.m5dev.gttdroid.data.PathStatus
 import com.m5dev.gttdroid.data.launchSafe
-import com.m5dev.gttdroid.domain.AudioIssue
+import com.m5dev.gttdroid.domain.GTA_STATIONS
+import com.m5dev.gttdroid.domain.TrackState
 import com.m5dev.gttdroid.domain.formatBytes
+import com.m5dev.gttdroid.domain.ltr
+import com.m5dev.gttdroid.domain.stationOrDefault
 import com.m5dev.gttdroid.ui.components.Banner
 import com.m5dev.gttdroid.ui.components.KeyValueRow
 import com.m5dev.gttdroid.ui.components.LtrText
@@ -44,19 +61,30 @@ import com.m5dev.gttdroid.ui.components.QuickPathPicks
 import com.m5dev.gttdroid.ui.components.SectionCard
 import com.m5dev.gttdroid.ui.components.SecondaryButton
 import com.m5dev.gttdroid.ui.components.StatusPill
-import com.m5dev.gttdroid.domain.ltr
 import com.m5dev.gttdroid.vm.RadioStudioViewModel
 import com.m5dev.gttdroid.vm.TrackRow
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RadioStudioScreen(vm: RadioStudioViewModel = viewModel()) {
     val ui by vm.ui.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     var path by rememberSaveable { mutableStateOf(ui.sourcePath) }
+    var advancedOpen by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { vm.onOpen() }
 
     LaunchedEffect(ui.sourcePath) {
         if (ui.sourcePath.isNotBlank()) path = ui.sourcePath
+    }
+
+    /* A tiny tactile confirmation, nothing animated. */
+    LaunchedEffect(ui.success, ui.message) {
+        val confirmed = ui.success != null || (ui.message != null && ui.error == null)
+        if (confirmed) {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
     }
 
     val pickFolder = rememberLauncherForActivityResult(
@@ -65,6 +93,12 @@ fun RadioStudioScreen(vm: RadioStudioViewModel = viewModel()) {
     val exportFolder = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree(),
     ) { uri -> uri?.let(vm::exportToTree) }
+    val gameTree = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { uri -> uri?.let(vm::setGameTree) }
+
+    val station = stationOrDefault(ui.stationCode)
+    val stationName = stringResource(station.nameRes)
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -72,21 +106,50 @@ fun RadioStudioScreen(vm: RadioStudioViewModel = viewModel()) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = stringResource(R.string.studio_title),
                     style = MaterialTheme.typography.headlineSmall,
                 )
                 Text(
-                    text = stringResource(R.string.studio_subtitle),
+                    text = stringResource(R.string.studio_tagline),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
 
+        ui.success?.let { success ->
+            item {
+                SuccessCard(
+                    stationName = stringResource(stationOrDefault(success.stationCode).nameRes),
+                    installed = success.installed,
+                    onOpenGame = { openGame(context) },
+                    onRestore = vm::restore,
+                    onDismiss = vm::clearSuccess,
+                )
+            }
+        }
+
+        if (ui.needsGameAccess) {
+            item {
+                SectionCard(title = stringResource(R.string.game_access_title)) {
+                    Text(
+                        text = stringResource(R.string.game_access_body),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    SecondaryButton(
+                        text = stringResource(R.string.game_access_button),
+                        onClick = { gameTree.launchSafe(null, vm::pickerFailed) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+
+        /* Step 1: the music folder. */
         item {
-            SectionCard(title = stringResource(R.string.studio_source)) {
+            SectionCard(title = stringResource(R.string.studio_step1)) {
                 PathField(
                     label = stringResource(R.string.studio_path_label),
                     value = path,
@@ -108,22 +171,11 @@ fun RadioStudioScreen(vm: RadioStudioViewModel = viewModel()) {
                         enabled = path.isNotBlank() && !ui.busy,
                     )
                 }
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    SecondaryButton(
-                        text = stringResource(R.string.common_check_path),
-                        onClick = { vm.validatePath(path) },
-                        modifier = Modifier.weight(1f),
-                        enabled = path.isNotBlank(),
+                ui.pathReport?.let { report ->
+                    StatusPill(
+                        text = pathStatusText(report.status, report.audioFiles),
+                        positive = report.status == PathStatus.OK,
                     )
-                    ui.pathReport?.let { report ->
-                        StatusPill(
-                            text = ltr(report.message),
-                            positive = report.audioFiles > 0,
-                        )
-                    }
                 }
                 QuickPathPicks(
                     onPick = { picked ->
@@ -134,6 +186,29 @@ fun RadioStudioScreen(vm: RadioStudioViewModel = viewModel()) {
                 if (ui.pickerFallback) {
                     Banner(stringResource(R.string.picker_fallback_notice), warning = true)
                 }
+                if (ui.tracks.isNotEmpty()) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        StatusPill(
+                            text = pluralStringResource(
+                                R.plurals.tracks_count,
+                                ui.tracks.size,
+                                ui.tracks.size,
+                            ),
+                            positive = true,
+                        )
+                        StatusPill(text = ltr(formatBytes(ui.trackBytes)), positive = true)
+                    }
+                    if (ui.cleanedCount > 0) {
+                        Text(
+                            text = stringResource(R.string.tracks_cleaned_note, ui.cleanedCount),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
                 Text(
                     text = stringResource(R.string.studio_import_hint),
                     style = MaterialTheme.typography.labelSmall,
@@ -142,146 +217,257 @@ fun RadioStudioScreen(vm: RadioStudioViewModel = viewModel()) {
             }
         }
 
-        ui.diff?.let { diff ->
-            item {
-                if (diff.changed) {
-                    SectionCard {
-                        Text(
-                            text = if (diff.baseline) {
-                                stringResource(
-                                    R.string.studio_changes_baseline,
-                                    diff.tracks.size,
-                                )
-                            } else {
-                                stringResource(
-                                    R.string.studio_changes,
-                                    diff.added.size,
-                                    diff.removed.size,
-                                    diff.modified.size,
-                                )
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        SecondaryButton(
-                            text = stringResource(R.string.studio_update_radio),
-                            onClick = vm::updateRadio,
-                            modifier = Modifier.fillMaxWidth(),
-                            enabled = !ui.busy && !ui.checking,
-                        )
-                    }
-                } else {
-                    Text(
-                        text = stringResource(R.string.studio_up_to_date),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-
-        if (ui.busy) {
-            item {
-                ProgressPanel(
-                    progress = ui.progress,
-                    label = stringResource(R.string.common_working),
-                )
-            }
-        }
-
-        ui.error?.let { message -> item { Banner(message, error = true) } }
-        ui.message?.let { message ->
-            if (ui.error == null) item { Banner(message) }
-        }
-
         if (ui.tracks.isNotEmpty()) {
-            item {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StatusPill(
-                        text = stringResource(R.string.studio_track_count, ui.tracks.size),
-                        positive = true,
-                    )
-                    StatusPill(
-                        text = ltr(formatBytes(ui.tracks.sumOf { it.info.size })),
-                        positive = true,
-                    )
-                }
-            }
             items(ui.tracks, key = { it.info.path }) { row -> TrackItem(row) }
         } else if (!ui.busy && ui.sourcePath.isNotBlank()) {
-            item { Banner(stringResource(R.string.studio_no_tracks), error = true) }
+            item { Banner(stringResource(R.string.studio_no_tracks), warning = true) }
         }
 
-        if (ui.warnings.isNotEmpty()) {
-            item {
-                SectionCard(title = stringResource(R.string.studio_warnings)) {
-                    ui.warnings.take(20).forEach { warning ->
-                        Text(
-                            text = warning,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        /* Step 2: the station. */
+        item {
+            SectionCard(title = stringResource(R.string.studio_step2)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    GTA_STATIONS.forEach { candidate ->
+                        val custom = candidate.code in ui.installedStations
+                        FilterChip(
+                            selected = candidate.code == ui.stationCode,
+                            onClick = { vm.selectStation(candidate.code) },
+                            enabled = !ui.busy,
+                            label = {
+                                Column {
+                                    Text(stringResource(candidate.nameRes))
+                                    Text(
+                                        text = if (custom) {
+                                            stringResource(R.string.station_badge_custom)
+                                        } else {
+                                            stringResource(R.string.station_badge_original)
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (custom) {
+                                            MaterialTheme.colorScheme.secondary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    )
+                                }
+                            },
                         )
                     }
+                }
+                if (station.recommended) {
+                    StatusPill(text = stringResource(R.string.station_recommended), positive = true)
                 }
             }
         }
 
+        /* Step 3: install. */
         item {
-            SectionCard(title = stringResource(R.string.studio_output)) {
-                PrimaryButton(
-                    text = stringResource(R.string.studio_pack),
-                    onClick = vm::pack,
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = ui.tracks.isNotEmpty() && !ui.busy,
-                )
-                ui.outputPath?.let { output ->
-                    KeyValueRow(stringResource(R.string.studio_osw), output)
-                    ui.idxPath?.let { KeyValueRow(stringResource(R.string.studio_idx), it) }
-                    ui.outcome?.let { outcome ->
-                        KeyValueRow(
-                            stringResource(R.string.studio_packed),
-                            stringResource(
-                                R.string.studio_packed_value,
-                                outcome.count,
-                                formatBytes(outcome.bytes),
-                            ),
-                        )
-                    }
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        SecondaryButton(
-                            text = stringResource(R.string.studio_export),
-                            onClick = { exportFolder.launchSafe(null, vm::pickerFailed) },
-                            modifier = Modifier.weight(1f),
-                            enabled = !ui.busy,
-                        )
-                        if (ui.backupPath != null) {
-                            SecondaryButton(
-                                text = stringResource(R.string.studio_restore),
-                                onClick = vm::restoreBackup,
-                                modifier = Modifier.weight(1f),
-                                enabled = !ui.busy,
-                            )
-                        }
-                    }
+            SectionCard(title = stringResource(R.string.studio_step3), highlight = ui.busy) {
+                ui.space?.let { space ->
                     Text(
-                        text = stringResource(R.string.studio_backup_hint),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = stringResource(
+                            R.string.apply_space,
+                            ltr(formatBytes(space.neededBytes)),
+                            ltr(formatBytes(space.freeBytes)),
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (space.ok) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.error
+                        },
                     )
+                    if (!space.ok) {
+                        Text(
+                            text = stringResource(R.string.apply_space_short),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
                 }
+                PrimaryButton(
+                    text = stringResource(R.string.apply_button, stationName),
+                    onClick = vm::apply,
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = ui.tracks.isNotEmpty() && !ui.busy && (ui.space?.ok != false),
+                )
                 if (ui.busy) {
+                    stageLabel(ui.stage)?.let { label ->
+                        ProgressPanel(progress = ui.progress, label = label)
+                    }
                     SecondaryButton(
                         text = stringResource(R.string.common_cancel),
                         onClick = vm::cancel,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
+                if (station.code in ui.installedStations) {
+                    SecondaryButton(
+                        text = stringResource(R.string.restore_radio),
+                        onClick = vm::restore,
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !ui.busy,
+                    )
+                }
+            }
+        }
+
+        ui.errorKey?.let { failure ->
+            item {
+                Banner(
+                    text = when (failure) {
+                        RadioInstaller.Failure.NO_ORIGINAL -> stringResource(R.string.err_no_original)
+                        RadioInstaller.Failure.WRITE_FAILED -> stringResource(R.string.err_write_failed)
+                    },
+                    warning = true,
+                )
+            }
+        }
+        ui.error?.let { message ->
+            item { Banner(message, error = true) }
+        }
+        ui.message?.let { message ->
+            if (ui.error == null) item { Banner(message) }
+        }
+
+        /* Advanced: everything a tinkerer needs, folded away by default. */
+        item {
+            SecondaryButton(
+                text = if (advancedOpen) "\u2212 " + stringResource(R.string.advanced_details)
+                else "+ " + stringResource(R.string.advanced_details),
+                onClick = { advancedOpen = !advancedOpen },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (advancedOpen) {
+            item {
+                SectionCard(title = stringResource(R.string.advanced_details)) {
+                    ui.diff?.let { diff ->
+                        if (diff.changed) {
+                            Text(
+                                text = if (diff.baseline) {
+                                    stringResource(R.string.studio_changes_baseline, diff.tracks.size)
+                                } else {
+                                    stringResource(
+                                        R.string.studio_changes,
+                                        diff.added.size,
+                                        diff.removed.size,
+                                        diff.modified.size,
+                                    )
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                    PrimaryButton(
+                        text = stringResource(R.string.advanced_pack),
+                        onClick = vm::pack,
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = ui.tracks.isNotEmpty() && !ui.busy,
+                    )
+                    Text(
+                        text = stringResource(R.string.advanced_pack_hint),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    ui.outputPath?.let { output ->
+                        KeyValueRow(stringResource(R.string.studio_osw), output)
+                        ui.idxPath?.let { KeyValueRow(stringResource(R.string.studio_idx), it) }
+                        SecondaryButton(
+                            text = stringResource(R.string.studio_export),
+                            onClick = { exportFolder.launchSafe(null, vm::pickerFailed) },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !ui.busy,
+                        )
+                    }
+                    if (ui.warnings.isNotEmpty()) {
+                        Text(
+                            text = stringResource(R.string.studio_warnings),
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        ui.warnings.take(10).forEach { warning ->
+                            Text(
+                                text = warning,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
             }
         }
     }
+}
+
+@Composable
+private fun SuccessCard(
+    stationName: String,
+    installed: Boolean,
+    onOpenGame: () -> Unit,
+    onRestore: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    SectionCard {
+        Text(
+            text = stringResource(R.string.success_title),
+            style = MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Text(
+            text = if (installed) {
+                stringResource(R.string.success_body, stationName)
+            } else {
+                stringResource(R.string.success_pack_only)
+            },
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        if (installed) {
+            StatusPill(text = stringResource(R.string.apply_ok), positive = true)
+        } else {
+            StatusPill(
+                text = stringResource(R.string.apply_pack_only_badge),
+                positive = true,
+                warning = true,
+            )
+        }
+        PrimaryButton(
+            text = stringResource(R.string.open_game),
+            onClick = onOpenGame,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        SecondaryButton(
+            text = stringResource(R.string.restore_radio),
+            onClick = onRestore,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        SecondaryButton(
+            text = stringResource(R.string.common_dismiss),
+            onClick = onDismiss,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun stageLabel(stage: RadioInstaller.Stage?): String? = when (stage) {
+    RadioInstaller.Stage.EXTRACTING -> stringResource(R.string.stage_extracting)
+    RadioInstaller.Stage.CLEANING -> stringResource(R.string.stage_cleaning)
+    RadioInstaller.Stage.INSTALLING -> stringResource(R.string.stage_installing)
+    null -> null
+}
+
+@Composable
+private fun pathStatusText(status: PathStatus, audioFiles: Int): String = when (status) {
+    PathStatus.EMPTY -> stringResource(R.string.path_empty)
+    PathStatus.NOT_FOUND -> stringResource(R.string.path_not_found)
+    PathStatus.NOT_DIRECTORY -> stringResource(R.string.path_not_directory)
+    PathStatus.UNREADABLE -> stringResource(R.string.path_unreadable)
+    PathStatus.NO_AUDIO -> stringResource(R.string.path_no_audio)
+    PathStatus.OK -> pluralStringResource(R.plurals.files_count, audioFiles, audioFiles)
 }
 
 @Composable
@@ -290,30 +476,46 @@ private fun TrackItem(row: TrackRow) {
         LtrText(
             text = row.info.name,
             style = MaterialTheme.typography.titleMedium,
-            maxLines = 2,
-        )
-        LtrText(
-            text = formatBytes(row.info.size),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
         )
-        if (row.issues.isNotEmpty()) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                row.issues.take(3).forEach { issue ->
-                    StatusPill(text = issueLabel(issue), positive = issue == AudioIssue.VBR)
-                }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            LtrText(
+                text = formatBytes(row.info.size),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+            when (row.state) {
+                TrackState.READY -> StatusPill(
+                    text = stringResource(R.string.track_ready),
+                    positive = true,
+                )
+                TrackState.AUTO_CLEANED -> StatusPill(
+                    text = stringResource(R.string.track_cleaned),
+                    positive = true,
+                )
+                TrackState.UNREADABLE -> StatusPill(
+                    text = stringResource(R.string.track_unreadable),
+                    positive = false,
+                )
             }
         }
     }
 }
 
-@Composable
-private fun issueLabel(issue: AudioIssue): String = when (issue) {
-    AudioIssue.NOT_AUDIO -> stringResource(R.string.issue_not_audio)
-    AudioIssue.STEREO -> stringResource(R.string.issue_stereo)
-    AudioIssue.ID3_TAG -> stringResource(R.string.issue_id3)
-    AudioIssue.NO_FRAME -> stringResource(R.string.issue_no_frame)
-    AudioIssue.VBR -> stringResource(R.string.issue_vbr)
-    AudioIssue.WAV_NOT_SFX -> stringResource(R.string.issue_wav_name)
+/** Launch GTA: SA when it is installed; never crash when it is not. */
+private fun openGame(context: Context) {
+    val intent: Intent? = context.packageManager.getLaunchIntentForPackage(GamePaths.PACKAGE)
+    if (intent == null) {
+        Toast.makeText(context, context.getString(R.string.open_game_missing), Toast.LENGTH_LONG).show()
+        return
+    }
+    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(intent) }.onFailure {
+        Toast.makeText(context, context.getString(R.string.open_game_missing), Toast.LENGTH_LONG).show()
+    }
 }
+

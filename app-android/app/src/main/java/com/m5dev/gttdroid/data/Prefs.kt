@@ -23,4 +23,17 @@ class Prefs(context: Context) {
     var studioFolder: String
         get() = store.getString("studio_folder", "") ?: ""
         set(value) = store.edit().putString("studio_folder", value).apply()
+
+    /** Last station used in Radio Studio, so step 2 opens on it. */
+    var studioStation: String
+        get() = store.getString("studio_station", "MH") ?: "MH"
+        set(value) = store.edit().putString("studio_station", value).apply()
+
+    /**
+     * SAF tree for `Android/data/<game>/files`, needed to install on Android
+     * 11+ where that directory is not readable through a plain path.
+     */
+    var gameFilesUri: String?
+        get() = store.getString("game_files_uri", null)
+        set(value) = store.edit().putString("game_files_uri", value).apply()
 }
