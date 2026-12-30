@@ -111,6 +111,7 @@ static void probe_mp3(const uint8_t *p, size_t len, gtt_audio_info *out) {
     if (frame < 0) {
         return;
     }
+    out->has_frame = 1;
     {
         const uint8_t *f = p + offset + frame;
         unsigned version = (f[1] >> 3) & 0x3u;

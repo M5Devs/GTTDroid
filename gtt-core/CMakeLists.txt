@@ -36,6 +36,8 @@ set(GTT_SOURCES
   src/osw/gtt_osw_pack.c
   src/osw/gtt_osw_unpack.c
   src/osw/gtt_audio.c
+  src/osw/gtt_id3.c
+  src/osw/gtt_osw_rebuild.c
 )
 
 add_library(gtt_core STATIC ${GTT_SOURCES})

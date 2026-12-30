@@ -16,6 +16,7 @@
 #include <string.h>
 
 #include "gtt/gtt_file.h"
+#include "gtt/gtt_id3.h"
 #include "gtt/gtt_osw.h"
 #include "gtt_internal.h"
 #include "gtt_audio.h"
@@ -83,6 +84,7 @@ void gtt_osw_pack_options_init(gtt_osw_pack_options *opts) {
     opts->game_file_filter = 1;
     opts->allow_mp3 = 1;
     opts->allow_wav = 1;
+    opts->strip_id3 = 1;
     opts->buffer_size = GTT_DEFAULT_BUFFER_SIZE;
 }
 
@@ -93,7 +95,7 @@ static void warn_file(const gtt_osw_pack_options *opts, const char *rel,
 
 static void validate_audio(const gtt_osw_pack_options *opts, const char *rel,
                            const uint8_t *prefix, size_t prefix_len,
-                           int expected) {
+                           int expected, int stripped) {
     gtt_audio_info info;
     char msg[256];
 
@@ -114,10 +116,10 @@ static void validate_audio(const gtt_osw_pack_options *opts, const char *rel,
                  info.channels);
         warn_file(opts, rel, msg);
     }
-    if (info.kind == GTT_AUDIO_MP3 && info.channels == 0 && !info.has_id3) {
+    if (info.kind == GTT_AUDIO_MP3 && !info.has_frame) {
         warn_file(opts, rel, "no MP3 frame header found");
     }
-    if (info.has_id3) {
+    if (info.has_id3 && !stripped) {
         warn_file(opts, rel, "contains an ID3v2 tag; the game expects raw "
                              "frames");
     }
@@ -137,6 +139,10 @@ static gtt_status pack_one(const gtt_osw_pack_options *opts,
     size_t name_len = strlen(item->rel_path);
     uint8_t rec[GTT_OSW_IDX_RECORD];
     uint8_t *buf = NULL;
+    uint64_t payload_offset = 0;
+    uint64_t payload_size = item->size;
+    int kind = audio_kind_of(item->rel_path);
+    int stripped = 0;
     gtt_status st;
 
     if (item->size > UINT32_MAX) {
@@ -161,15 +167,57 @@ static gtt_status pack_one(const gtt_osw_pack_options *opts,
     }
     free(full);
 
-    st = gtt_stream_read(file, prefix, sizeof(prefix), &prefix_len);
+    /*
+     * ID3v2/ID3v1 tags are removed before packing: the game only plays bare
+     * MPEG frames. Only the headers are read here; the audio itself is copied
+     * with the regular streaming buffer afterwards.
+     */
+    if (opts->strip_id3 && kind == 1) {
+        gtt_id3_range range;
+        gtt_error scan_err;
+        gtt_error_clear(&scan_err);
+        st = gtt_id3_scan(file, item->size, &range, &scan_err);
+        if (st == GTT_OK) {
+            if (range.leading_bytes > 0 || range.trailing_bytes > 0) {
+                char msg[160];
+                payload_offset = range.audio_offset;
+                payload_size = range.audio_size;
+                stripped = 1;
+                snprintf(msg, sizeof(msg),
+                         "stripped %u bytes of ID3 tags (%u leading, %u "
+                         "trailing)",
+                         range.leading_bytes + range.trailing_bytes,
+                         range.leading_bytes, range.trailing_bytes);
+                gtt_log(opts->log, opts->log_user, GTT_LOG_INFO, "%s: %s",
+                        item->rel_path, msg);
+            }
+        } else if (st == GTT_ERR_FORMAT) {
+            /* A broken tag is a warning, not a failure: pack what is there. */
+            gtt_log(opts->log, opts->log_user, GTT_LOG_WARNING, "%s: %s",
+                    item->rel_path, scan_err.message);
+        } else {
+            gtt_stream_close(file);
+            return gtt_error_set(err, st, -1, "cannot inspect the tags of '%s'",
+                                 item->rel_path);
+        }
+    }
+    if (payload_size > UINT32_MAX) {
+        gtt_stream_close(file);
+        return gtt_error_set(err, GTT_ERR_TOO_LARGE, -1,
+                             "'%s' is larger than 4 GiB", item->rel_path);
+    }
+
+    st = gtt_stream_seek(file, (int64_t)payload_offset, GTT_SEEK_SET);
+    if (st == GTT_OK) {
+        st = gtt_stream_read(file, prefix, sizeof(prefix), &prefix_len);
+    }
     if (st != GTT_OK) {
         gtt_stream_close(file);
         return gtt_error_set(err, st, -1, "cannot read '%s'", item->rel_path);
     }
-    validate_audio(opts, item->rel_path, prefix, prefix_len,
-                   audio_kind_of(item->rel_path));
+    validate_audio(opts, item->rel_path, prefix, prefix_len, kind, stripped);
 
-    st = gtt_stream_seek(file, 0, GTT_SEEK_SET);
+    st = gtt_stream_seek(file, (int64_t)payload_offset, GTT_SEEK_SET);
     if (st == GTT_OK) {
         buf = (uint8_t *)malloc(opts->buffer_size);
         if (buf == NULL) {
@@ -178,8 +226,8 @@ static gtt_status pack_one(const gtt_osw_pack_options *opts,
         }
     }
     if (st == GTT_OK) {
-        st = gtt_stream_copy(file, osw_out, item->size, buf, opts->buffer_size,
-                             NULL, err);
+        st = gtt_stream_copy(file, osw_out, payload_size, buf,
+                             opts->buffer_size, NULL, err);
     }
     free(buf);
     gtt_stream_close(file);
@@ -188,7 +236,7 @@ static gtt_status pack_one(const gtt_osw_pack_options *opts,
     }
     /* Only publish the index record once the payload is fully in place. */
     gtt_put_le32(rec, *offset);
-    gtt_put_le32(rec + 4, (uint32_t)item->size);
+    gtt_put_le32(rec + 4, (uint32_t)payload_size);
     gtt_put_le16(rec + 8, (uint16_t)name_len);
     st = gtt_stream_write_all(idx_out, rec, sizeof(rec), err);
     if (st == GTT_OK) {
@@ -197,7 +245,7 @@ static gtt_status pack_one(const gtt_osw_pack_options *opts,
     if (st != GTT_OK) {
         return st;
     }
-    *offset += (uint32_t)item->size;
+    *offset += (uint32_t)payload_size;
     return GTT_OK;
 }
 

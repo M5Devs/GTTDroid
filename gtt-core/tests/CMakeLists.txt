@@ -48,6 +48,7 @@ gtt_add_test(gtt-test-crc32 test_crc32.c)
 gtt_add_test(gtt-test-io test_io.c)
 gtt_add_test(gtt-test-zip test_zip.c)
 gtt_add_test(gtt-test-osw test_osw.c)
+gtt_add_test(gtt-test-id3 test_id3.c)
 
 # Cross-checks against independent implementations (Python standard library).
 find_program(GTT_PYTHON3 NAMES python3 python)
@@ -66,5 +67,5 @@ else()
   message(STATUS "python3 not found: skipping the cross-implementation tests")
 endif()
 
-set_tests_properties(gtt-test-crc32 gtt-test-io gtt-test-zip gtt-test-osw
+set_tests_properties(gtt-test-crc32 gtt-test-io gtt-test-zip gtt-test-osw gtt-test-id3
   PROPERTIES TIMEOUT 120)

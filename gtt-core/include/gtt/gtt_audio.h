@@ -27,6 +27,7 @@ typedef struct gtt_audio_info {
     int bitrate_kbps; /* 0 when unknown */
     int has_id3;      /* MP3 only: ID3v2 tag at the start */
     int is_vbr;       /* MP3 only: Xing/Info/VBRI header seen */
+    int has_frame;    /* MP3 only: a valid Layer III sync was parsed */
 } gtt_audio_info;
 
 /*

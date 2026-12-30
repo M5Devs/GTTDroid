@@ -54,6 +54,14 @@ gtt_status gtt_osw_open(gtt_stream *osw, gtt_stream *idx, gtt_osw **out,
                         gtt_error *err);
 void gtt_osw_close(gtt_osw *osw);
 
+/*
+ * Opens a bare STORE-ZIP .osw, i.e. a vanilla station file extracted from
+ * main.*.obb, which has no companion .osw.idx: entries come from the ZIP
+ * central directory. Use gtt_osw_rebuild() on it to write a station archive
+ * with a fresh .idx.
+ */
+gtt_status gtt_osw_open_zip(gtt_stream *osw, gtt_osw **out, gtt_error *err);
+
 gtt_osw_layout gtt_osw_layout_of(const gtt_osw *osw);
 
 /* File count stored in the .idx header (informational; the entry list wins). */
@@ -75,6 +83,11 @@ typedef struct gtt_osw_pack_options {
     int game_file_filter;
     int allow_mp3; /* default 1 */
     int allow_wav; /* default 1 */
+    /*
+     * 1 (default): remove a leading ID3v2 tag and a trailing ID3v1 trailer
+     * while streaming, so the game receives bare MPEG frames.
+     */
+    int strip_id3;
     uint32_t buffer_size; /* 0 -> GTT_DEFAULT_BUFFER_SIZE */
     gtt_log_fn log;
     void *log_user;
@@ -92,6 +105,31 @@ void gtt_osw_pack_options_init(gtt_osw_pack_options *opts);
 gtt_status gtt_osw_pack_dir(const char *src_dir, gtt_stream *osw_out,
                             gtt_stream *idx_out,
                             const gtt_osw_pack_options *opts, gtt_error *err);
+
+typedef struct gtt_osw_rebuild_options {
+    /* Entries at least this large are treated as music and replaced. */
+    uint64_t replace_min_size; /* 0 -> 800 KiB */
+    int strip_id3;             /* default 1 */
+    uint32_t buffer_size;      /* 0 -> GTT_DEFAULT_BUFFER_SIZE */
+    gtt_log_fn log;
+    void *log_user;
+} gtt_osw_rebuild_options;
+
+void gtt_osw_rebuild_options_init(gtt_osw_rebuild_options *opts);
+
+/*
+ * Rebuilds a station archive for a one-tap install: every entry >=
+ * replace_min_size is replaced, round-robin, by the tracks found in
+ * tracks_dir (sorted by relative path); smaller entries (DJ speech, jingles)
+ * are copied untouched, so the entry count and names stay identical.
+ *
+ * The result uses the concatenated layout and a matching .osw.idx. *out_replaced
+ * receives the number of replaced entries when it is not NULL.
+ */
+gtt_status gtt_osw_rebuild(gtt_osw *src, const char *tracks_dir,
+                           gtt_stream *osw_out, gtt_stream *idx_out,
+                           const gtt_osw_rebuild_options *opts,
+                           uint32_t *out_replaced, gtt_error *err);
 
 typedef struct gtt_osw_unpack_options {
     int overwrite; /* default 0: existing files yield GTT_ERR_EXISTS */

@@ -70,8 +70,14 @@ are STORE-ed. gtt-core supports both:
 
 * if the `.osw` contains an End Of Central Directory record, it is opened as a
   ZIP32 archive and the payload location/CRC are taken from the Central
-  Directory (the `.idx` is still required for the ordering and names);
+  Directory; the `.idx` supplies the ordering and names when it exists;
 * otherwise the `.idx` offsets are used directly.
+
+The vanilla archives copied out of `main.*.obb` ship **without** an
+`.osw.idx`: only `<CODE>.osw` is in the OBB, and the game writes the index the
+first time it unpacks. `gtt_osw_open_zip()` therefore opens such an archive
+with `idx == NULL` and takes names, offsets, sizes and CRCs straight from the
+ZIP central directory (`gtt-cli osw list <file.osw>` does the same).
 
 Only STORE entries are readable/extractable this way. Deflated `.osw` archives
 are rejected with `GTT_ERR_COMPRESSED`.
@@ -107,6 +113,57 @@ a specific order, and the game looks entries up by name.
 * `offset + size` must lie inside the `.osw` (`GTT_ERR_RANGE`).
 * Truncated record headers or names yield `GTT_ERR_TRUNCATED`.
 * STORE-ZIP payloads are CRC-checked while extracting (`GTT_ERR_CRC`).
+
+## MP3 payload hygiene (ID3v2 / ID3v1)
+
+The game plays bare MPEG frames. A leading ID3v2 tag makes it start decoding in
+the tag, and a trailing ID3v1 tag adds 128 bytes of junk, so the packer strips
+both by default (`gtt_osw_pack_options.strip_id3`, `--strip-id3` /
+`--no-strip-id3` on the CLI):
+
+* ID3v2: `"ID3"` + version + revision + flags + synchsafe size; the 10 byte
+  header plus `size` bytes of body are skipped, plus a 10 byte footer when flag
+  `0x10` is set. Every size byte must have bit 7 clear; a size beyond the file
+  is reported as `GTT_ERR_FORMAT` and the file is packed untouched with a
+  warning.
+* ID3v1: the last 128 bytes when they start with `"TAG"`. A `"TAG+"` block of
+  227 bytes directly in front of it is dropped as well.
+
+Only the headers are read (`src/osw/gtt_id3.c`); audio is copied with the usual
+64 KiB streaming buffer, so memory use does not depend on the file size. The
+`.idx` record then stores the stripped length, and the MP3 probe runs again on
+the payload that actually gets packed, which is why a correctly tagged MP3 no
+longer produces a false "no MP3 frame" warning.
+
+## Slot-preserving station rebuild
+
+`gtt_osw_rebuild()` (CLI: `gtt-cli osw apply`) writes a new station archive from
+an existing one: every entry whose size is at least `replace_min_size` (default
+800 KiB) is replaced round-robin by the tracks of a folder, while smaller
+entries -- DJ speech, jingles, station idents -- are copied byte for byte. The
+entry count and names stay identical, so the game's slot layout is preserved.
+The output is the concatenated layout with a freshly built `.osw.idx`.
+
+Details that matter when the result is dropped into
+`Android/data/com.rockstargames.gtasa/files/audio/STREAMS`:
+
+* the source may be a STORE-ZIP `.osw` with no `.idx` at all (vanilla OBB
+  copy), or the game's concatenated pair; both are accepted;
+* replacement is round-robin in directory order, so N tracks fill N slots and
+  then repeat; nothing is duplicated when the folder holds fewer tracks than
+  slots -- the first tracks are reused, which keeps every slot playable;
+* `strip_id3` defaults to **on**: ID3v2 (header + frames + optional footer) and
+  the 128-byte ID3v1 tail are removed before the payload is written, so tagged
+  MP3s from music libraries play correctly in the game;
+* the archive is streamed: nothing larger than the 64 KiB copy buffer plus one
+  track header is held in memory, which is what makes the 53,6 MB / 1,4 GB-free
+  phone case work;
+* with `--strip-id3` the `.idx` size is the *stripped* length, so the game never
+  sees the tag bytes;
+* the CLI prints one `info: slot <name> <- <track> (<n> bytes)` line per
+  replaced slot and a final `applied ... (N of M slots replaced)`; the JNI
+  bridge returns the same counters as `replaced=`, `entries=` and `bytes=`,
+  which the Android app shows on the success card.
 
 ## Tooling used to verify this document
 

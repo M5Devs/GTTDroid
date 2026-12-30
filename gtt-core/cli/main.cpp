@@ -39,10 +39,12 @@ void print_usage() {
         "  gtt-cli zip extract <archive> <entry> <output-file>\n"
         "  gtt-cli zip replace <archive> <entry> <input-file>\n"
         "  gtt-cli zip compact <archive> <output-archive>\n"
-        "  gtt-cli osw info <archive.osw> <archive.osw.idx>\n"
-        "  gtt-cli osw list <archive.osw> <archive.osw.idx>\n"
-        "  gtt-cli osw pack [--all] [--no-mp3] [--no-wav] <src-dir> "
-        "<out.osw>\n"
+        "  gtt-cli osw info <archive.osw> <archive.osw.idx|- for none>\n"
+        "  gtt-cli osw list <archive.osw> [archive.osw.idx]\n"
+        "  gtt-cli osw pack [--all] [--no-mp3] [--no-wav] [--no-strip-id3] "
+        "<src-dir> <out.osw>\n"
+        "  gtt-cli osw apply [--min-size N] [--no-strip-id3] "
+        "<original.osw> <original.osw.idx> <tracks-dir> <out.osw>\n"
         "  gtt-cli osw unpack [--force] <archive.osw> <archive.osw.idx> "
         "<out-dir>\n"
         "  gtt-cli crc32 <file>\n",
@@ -205,6 +207,12 @@ int cmd_zip_compact(const char *path, const char *out_path) {
     return kExitOk;
 }
 
+/* "-" means "this .osw has no companion index". */
+const char *no_idx(const char *path) {
+    return (path != nullptr && path[0] == '-' && path[1] == '\0') ? nullptr
+                                                                  : path;
+}
+
 int cmd_osw_open(const char *osw_path, const char *idx_path, gtt_osw **out,
                  gtt_stream **osw_stream, gtt_stream **idx_stream,
                  gtt_error *err) {
@@ -212,6 +220,17 @@ int cmd_osw_open(const char *osw_path, const char *idx_path, gtt_osw **out,
         gtt_file_stream_open(osw_path, GTT_OPEN_READ, osw_stream, err);
     if (st != GTT_OK) {
         return fail(osw_path, st, *err);
+    }
+    if (idx_path == nullptr) {
+        /* Vanilla OBB archive: no .osw.idx, the ZIP directory is enough. */
+        st = gtt_osw_open_zip(*osw_stream, out, err);
+        if (st != GTT_OK) {
+            gtt_stream_close(*osw_stream);
+            *osw_stream = nullptr;
+            return fail(osw_path, st, *err);
+        }
+        *idx_stream = nullptr;
+        return kExitOk;
     }
     st = gtt_file_stream_open(idx_path, GTT_OPEN_READ, idx_stream, err);
     if (st != GTT_OK) {
@@ -292,6 +311,7 @@ int cmd_osw_pack(int argc, char **argv) {
     bool all = false;
     bool no_mp3 = false;
     bool no_wav = false;
+    bool strip_id3 = true;
     int i = 0;
     for (; i < argc; ++i) {
         std::string arg = argv[i];
@@ -301,6 +321,10 @@ int cmd_osw_pack(int argc, char **argv) {
             no_mp3 = true;
         } else if (arg == "--no-wav") {
             no_wav = true;
+        } else if (arg == "--strip-id3") {
+            strip_id3 = true;
+        } else if (arg == "--no-strip-id3") {
+            strip_id3 = false;
         } else if (!arg.empty() && arg[0] == '-') {
             std::fprintf(stderr, "error: unknown option %s\n", arg.c_str());
             return kExitUsage;
@@ -325,6 +349,7 @@ int cmd_osw_pack(int argc, char **argv) {
     opts.game_file_filter = all ? 0 : 1;
     opts.allow_mp3 = !no_mp3;
     opts.allow_wav = !no_wav;
+    opts.strip_id3 = strip_id3 ? 1 : 0;
     opts.log = log_to_stderr;
 
     gtt_status st = gtt_file_stream_open(osw_path.c_str(),
@@ -347,6 +372,82 @@ int cmd_osw_pack(int argc, char **argv) {
         return fail(src, st, err);
     }
     std::printf("packed %s -> %s (+ .idx)\n", src, osw_path.c_str());
+    return kExitOk;
+}
+
+int cmd_osw_apply(int argc, char **argv) {
+    bool strip_id3 = true;
+    uint64_t min_size = 0;
+    int i = 0;
+    for (; i < argc; ++i) {
+        std::string arg = argv[i];
+        if (arg == "--strip-id3") {
+            strip_id3 = true;
+        } else if (arg == "--no-strip-id3") {
+            strip_id3 = false;
+        } else if (arg == "--min-size" && i + 1 < argc) {
+            min_size = std::strtoull(argv[++i], nullptr, 10);
+        } else if (!arg.empty() && arg[0] == '-') {
+            std::fprintf(stderr, "error: unknown option %s\n", arg.c_str());
+            return kExitUsage;
+        } else {
+            break;
+        }
+    }
+    if (argc - i != 4) {
+        std::fprintf(stderr,
+                     "error: osw apply needs <original.osw> <original.osw.idx> "
+                     "<tracks-dir> <out.osw>\n");
+        return kExitUsage;
+    }
+    gtt_stream *osw_stream = nullptr;
+    gtt_stream *idx_stream = nullptr;
+    gtt_stream *out_stream = nullptr;
+    gtt_stream *out_idx_stream = nullptr;
+    gtt_osw *osw = nullptr;
+    gtt_error err{};
+    const char *idx_arg = no_idx(argv[i + 1]);
+    int rc = cmd_osw_open(argv[i], idx_arg, &osw, &osw_stream, &idx_stream,
+                          &err);
+    if (rc != kExitOk) {
+        return rc;
+    }
+    const std::string out_path = argv[i + 3];
+    const std::string out_idx_path = out_path + ".idx";
+    gtt_status st = gtt_file_stream_open(out_path.c_str(),
+                                         GTT_OPEN_WRITE_TRUNCATE, &out_stream,
+                                         &err);
+    if (st == GTT_OK) {
+        st = gtt_file_stream_open(out_idx_path.c_str(),
+                                  GTT_OPEN_WRITE_TRUNCATE, &out_idx_stream,
+                                  &err);
+    }
+    gtt_osw_rebuild_options opts;
+    gtt_osw_rebuild_options_init(&opts);
+    opts.replace_min_size = min_size;
+    opts.strip_id3 = strip_id3 ? 1 : 0;
+    opts.log = log_to_stderr;
+    uint32_t replaced = 0;
+    if (st == GTT_OK) {
+        st = gtt_osw_rebuild(osw, argv[i + 2], out_stream, out_idx_stream, &opts,
+                             &replaced, &err);
+    }
+    if (out_idx_stream != nullptr) {
+        gtt_stream_close(out_idx_stream);
+    }
+    if (out_stream != nullptr) {
+        gtt_stream_close(out_stream);
+    }
+    const size_t entries = gtt_osw_count(osw);
+    gtt_osw_close(osw);
+    gtt_stream_close(idx_stream);
+    gtt_stream_close(osw_stream);
+    if (st != GTT_OK) {
+        return fail(argv[i + 3], st, err);
+    }
+    std::printf("applied %s -> %s (%u of %lu slots replaced)\n", argv[i + 2],
+                out_path.c_str(), replaced,
+                static_cast<unsigned long>(entries));
     return kExitOk;
 }
 
@@ -473,13 +574,20 @@ int main(int argc, char **argv) {
         }
         std::string sub = argv[2];
         if (sub == "info" && argc == 5) {
-            return cmd_osw_info(argv[3], argv[4]);
+            return cmd_osw_info(argv[3], no_idx(argv[4]));
         }
         if (sub == "list" && argc == 5) {
-            return cmd_osw_list(argv[3], argv[4]);
+            return cmd_osw_list(argv[3], no_idx(argv[4]));
+        }
+        /* `osw list <file.osw>` for a vanilla archive without an .idx. */
+        if (sub == "list" && argc == 4) {
+            return cmd_osw_list(argv[3], nullptr);
         }
         if (sub == "pack") {
             return cmd_osw_pack(argc - 3, argv + 3);
+        }
+        if (sub == "apply") {
+            return cmd_osw_apply(argc - 3, argv + 3);
         }
         if (sub == "unpack") {
             return cmd_osw_unpack(argc - 3, argv + 3);

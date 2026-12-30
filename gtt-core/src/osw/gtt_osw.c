@@ -228,6 +228,78 @@ gtt_status gtt_osw_open(gtt_stream *osw_stream, gtt_stream *idx,
     return GTT_OK;
 }
 
+/*
+ * Opens a bare STORE-ZIP .osw (the vanilla files inside main.*.obb carry no
+ * .osw.idx) and derives the entry table from the ZIP central directory.
+ */
+gtt_status gtt_osw_open_zip(gtt_stream *osw_stream, gtt_osw **out,
+                            gtt_error *err) {
+    gtt_osw *osw;
+    gtt_zip *zip = NULL;
+    int64_t size = 0;
+    size_t i;
+    gtt_status st;
+
+    if (osw_stream == NULL || out == NULL) {
+        return gtt_error_set(err, GTT_ERR_INVALID_ARGUMENT, -1,
+                             "invalid osw arguments");
+    }
+    *out = NULL;
+    st = gtt_stream_size(osw_stream, &size);
+    if (st != GTT_OK || size < 0) {
+        return gtt_error_set(err, GTT_ERR_UNSUPPORTED, -1,
+                             "the .osw stream must report its size");
+    }
+    st = gtt_zip_open(osw_stream, 0, &zip, err);
+    if (st != GTT_OK) {
+        return st;
+    }
+    osw = (gtt_osw *)calloc(1, sizeof(*osw));
+    if (osw == NULL) {
+        gtt_zip_close(zip);
+        return gtt_error_set(err, GTT_ERR_OUT_OF_MEMORY, -1, "out of memory");
+    }
+    osw->osw = osw_stream;
+    osw->idx = NULL;
+    osw->zip = zip;
+    osw->layout = GTT_OSW_LAYOUT_STORE_ZIP;
+    osw->osw_size = (uint64_t)size;
+
+    for (i = 0; i < gtt_zip_count(zip); i++) {
+        const gtt_zip_entry *ze = gtt_zip_entry_at(zip, i);
+        char *name;
+        size_t name_len;
+        if (ze == NULL || ze->name == NULL) {
+            continue;
+        }
+        name_len = strlen(ze->name);
+        if (name_len == 0 || name_len > GTT_OSW_NAME_MAX) {
+            gtt_osw_close(osw);
+            return gtt_error_set(err, GTT_ERR_NAME, -1,
+                                 "invalid entry name length %lu",
+                                 (unsigned long)name_len);
+        }
+        name = (char *)malloc(name_len + 1);
+        if (name == NULL) {
+            gtt_osw_close(osw);
+            return gtt_error_set(err, GTT_ERR_OUT_OF_MEMORY, -1,
+                                 "out of memory");
+        }
+        memcpy(name, ze->name, name_len + 1);
+        st = push_entry(osw, name, ze->data_offset, ze->compressed_size, err);
+        if (st != GTT_OK) {
+            free(name);
+            gtt_osw_close(osw);
+            return st;
+        }
+        osw->entries[osw->count - 1].crc32 = ze->crc32;
+        osw->entries[osw->count - 1].has_crc = 1;
+    }
+    osw->declared_count = (uint32_t)osw->count;
+    *out = osw;
+    return GTT_OK;
+}
+
 void gtt_osw_close(gtt_osw *osw) {
     size_t i;
     if (osw == NULL) {
