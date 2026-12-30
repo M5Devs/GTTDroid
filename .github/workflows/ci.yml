@@ -144,9 +144,11 @@ jobs:
             else
               EXPORTS="$(strings "/tmp/libgttdroid-$abi.so")"
             fi
-            printf '%s\n' "$EXPORTS" | grep -q "Java_${SYMS}_native_GttNative_version" \
-              || { echo "::error::lib/$abi/libgttdroid.so has no Java_${SYMS}_native_GttNative_version"; exit 1; }
-            COUNT="$(printf '%s\n' "$EXPORTS" | grep -c "Java_${SYMS}_" || true)"
+            if ! grep -q "Java_${SYMS}_native_GttNative_version" <<< "$EXPORTS"; then
+              echo "::error::lib/$abi/libgttdroid.so has no Java_${SYMS}_native_GttNative_version"
+              exit 1
+            fi
+            COUNT="$(grep -c "Java_${SYMS}_" <<< "$EXPORTS" || true)"
             echo "lib/$abi/libgttdroid.so: ${COUNT} JNI exports"
             test "$COUNT" -ge 17
           done
