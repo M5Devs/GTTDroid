@@ -1,0 +1,88 @@
+/*
+ * GTTDroid - app-android
+ * Copyright (C) 2026 GTTDroid contributors
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+package com.m5dev.gttdroid.vm
+
+import android.app.Application
+import android.os.Build
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.m5dev.gttdroid.data.GamePaths
+import com.m5dev.gttdroid.data.GameStatus
+import com.m5dev.gttdroid.data.ShizukuState
+import com.m5dev.gttdroid.data.ShizukuSupport
+import com.m5dev.gttdroid.data.Storage
+import com.m5dev.gttdroid.native.GttNative
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class HomeUi(
+    val version: String = "",
+    val game: GameStatus? = null,
+    val freeBytes: Long = -1,
+    val totalBytes: Long = -1,
+    val shizuku: ShizukuState = ShizukuState.NOT_NEEDED,
+    val loading: Boolean = true,
+)
+
+class HomeViewModel(application: Application) : AndroidViewModel(application) {
+    private val _ui = MutableStateFlow(HomeUi())
+    val ui: StateFlow<HomeUi> = _ui.asStateFlow()
+
+    init {
+        refresh()
+    }
+
+    fun refresh() {
+        viewModelScope.launch {
+            _ui.update { it.copy(loading = true) }
+            val snapshot = withContext(Dispatchers.IO) {
+                val context = getApplication<Application>()
+                val base = context.filesDir.absolutePath
+                HomeUi(
+                    version = runCatching { GttNative.version() }.getOrDefault(""),
+                    game = GamePaths.detect(),
+                    freeBytes = Storage.freeBytes(base),
+                    totalBytes = Storage.totalBytes(base),
+                    shizuku = ShizukuSupport.state(context),
+                    loading = false,
+                )
+            }
+            _ui.value = snapshot
+        }
+    }
+
+    fun requestShizukuPermission() {
+        ShizukuSupport.requestPermission()
+    }
+
+    fun openShizukuApp() {
+        val context = getApplication<Application>()
+        val intent = context.packageManager.getLaunchIntentForPackage(ShizukuSupport.PACKAGE)
+        if (intent == null) {
+            ShizukuSupport.openInstallPage(context)
+            return
+        }
+        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(intent) }
+    }
+
+    fun openShizukuInstall() {
+        ShizukuSupport.openInstallPage(getApplication())
+    }
+
+    fun openUrl(url: String) {
+        ShizukuSupport.openUrl(getApplication(), url)
+    }
+
+    val androidSdk: Int get() = Build.VERSION.SDK_INT
+}

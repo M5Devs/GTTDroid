@@ -130,6 +130,26 @@ jobs:
             unzip -l "$APK" | grep -q "lib/$abi/libgttdroid.so"
             echo "found lib/$abi/libgttdroid.so"
           done
+      - name: Verify JNI exports match the applicationId
+        run: |
+          APK=app-android/app/build/outputs/apk/debug/app-debug.apk
+          AAPT2="$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)"
+          PKG="$("$AAPT2" dump badging "$APK" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
+          SYMS="$(printf '%s' "$PKG" | tr '.' '_')"
+          echo "applicationId=$PKG -> native prefix Java_${SYMS}_"
+          for abi in armeabi-v7a arm64-v8a; do
+            unzip -p "$APK" "lib/$abi/libgttdroid.so" > "/tmp/libgttdroid-$abi.so"
+            if command -v nm > /dev/null; then
+              EXPORTS="$(nm -D --defined-only "/tmp/libgttdroid-$abi.so" | awk '{print $3}')"
+            else
+              EXPORTS="$(strings "/tmp/libgttdroid-$abi.so")"
+            fi
+            printf '%s\n' "$EXPORTS" | grep -q "Java_${SYMS}_native_GttNative_version" \
+              || { echo "::error::lib/$abi/libgttdroid.so has no Java_${SYMS}_native_GttNative_version"; exit 1; }
+            COUNT="$(printf '%s\n' "$EXPORTS" | grep -c "Java_${SYMS}_" || true)"
+            echo "lib/$abi/libgttdroid.so: ${COUNT} JNI exports"
+            test "$COUNT" -ge 17
+          done
       - name: Write build summary
         run: |
           APK=app-android/app/build/outputs/apk/debug/app-debug.apk

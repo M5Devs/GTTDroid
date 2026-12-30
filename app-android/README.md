@@ -21,7 +21,7 @@ gtt-core (zip_obb, osw, audio probe)   gtt-radio-plugin/core (scan, manifest, co
 |---|---|
 | Home | Finds the GTA: SA data/OBB/mods folders, shows free space, plugin state and the Shizuku status with install/setup/grant actions. |
 | Radio Studio | Scans a folder (direct path or SAF copy), probes MP3/WAV headers, packs `.osw` + `.osw.idx`, exports both through SAF, keeps a `.bak` of the previous archive. |
-| Custom Radio | Writes `gtt_radio.ini` for the AML plugin: station name, game-readable folder, icon, volume, shuffle, recursive scan, autostart and the three classic playback modes (`random`, `sequential`, `radio`). Installs the file directly or through Shizuku. |
+| Custom Radio | Writes `gtt_radio.ini` for the AML plugin: station name, game-readable folder, icon, volume, recursive scan, autostart and the three playback modes (`random`, `sequential`, `radio`). The playback chips are the only switch for shuffling — they set `shuffle = (playback == "random")`, so the INI can never hold two contradicting values. Installs the file directly or through Shizuku. |
 | OBB Patcher | Lists STORE entries of an OBB, replaces one in place, extracts one, or compacts into a new file. Deflated/encrypted/ZIP64 entries are reported, never modified. |
 | About | Versions, license, links. |
 
@@ -40,6 +40,14 @@ plugin writes as `gtt_radio.manifest`).
 * A successful pack stores the new manifest, so the next diff starts from the
   synced state.
 
+## Package identity
+
+`applicationId` / `namespace` are `com.m5dev.gttdroid`; every Kotlin package, the
+manifest and the JNI exports (`Java_com_m5dev_gttdroid_*`) follow it. Renaming the package
+means renaming the native symbols too, otherwise every call fails with
+`UnsatisfiedLinkError` — `nm -D lib/armeabi-v7a/libgttdroid.so` must list
+`Java_com_m5dev_gttdroid_native_GttNative_version` and friends.
+
 ## Storage access
 
 | Android | OBB / folder access | Notes |
@@ -50,6 +58,39 @@ plugin writes as `gtt_radio.manifest`).
 Large files are never loaded into RAM: every engine call streams through a
 64 KB buffer over a duplicated file descriptor, and operations can be cancelled
 from the UI (`opCancel`).
+
+Permissions: `READ_EXTERNAL_STORAGE` (maxSdk 32), `WRITE_EXTERNAL_STORAGE`
+(maxSdk 29) and `requestLegacyExternalStorage` for Android 10 direct paths. The
+app posts no notifications, so `POST_NOTIFICATIONS` is not requested.
+
+### SAF failure handling (Android 10 / ColorOS)
+
+Every picker launch goes through `launchSafe()`, which turns
+`ActivityNotFoundException`, `SecurityException` and OEM-intent breakage into an
+error message instead of a crash. `takePersistableUriPermission()` is called
+defensively: providers that refuse a persistable grant only log a warning
+because the copy happens in the current session anyway. Tree traversal in
+`SafFiles.copyTree()` guards `DocumentFile` calls at every level (a provider can
+throw on `listFiles()`/`name`/`isDirectory`), caps recursion depth and reports
+how many files were skipped. When the picker returns something that is not a
+document tree, the screen switches to a **direct path fallback**: a validator
+(`PathCheck.inspect`) reports existence/readability/audio count and offers
+quick-pick chips for `/sdcard/Music`, `/storage/emulated/0/Music` and
+`/sdcard/Download`.
+
+Unexpected failures are reported through `ErrorCenter` into one copyable
+dialog; `GttApplication` installs a default uncaught-exception handler that
+writes `filesDir/crash_last.txt` before the process dies, and the next launch
+shows that report.
+
+### RTL and BiDi
+
+Paths, package ids, file names and sizes are rendered through `LtrText` /
+`ltr()` (Unicode LRI/PDI isolates), so an Arabic paragraph can no longer turn
+`/storage/emulated/0/...` into `storage/emulated/0//...`, flip `1.4 GB` into
+`GB 1.4`, or collapse `.osw.idx` into `..osw.idx`. Buttons use
+`heightIn(min = 48.dp)` with two-line labels instead of a fixed height, which is
+what clipped `اختر مجلدًا (SAF)` and `تثبيت عبر Shizuku` on narrow screens.
 
 ## Build and test
 
@@ -68,6 +109,8 @@ copies to keep in sync.
 
 Every user-facing string lives in `res/values/strings.xml` (English) and
 `res/values-ar/strings.xml` (Arabic); the two files must keep identical keys.
+Arabic strings embed `\u2066`/`\u2069` around Latin technical fragments so the
+rendered order matches the source order.
 
 ## License
 

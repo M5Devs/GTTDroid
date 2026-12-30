@@ -27,7 +27,7 @@
     <string name="home_storage">Storage</string>
     <string name="home_free">Free space</string>
     <string name="home_total">Total space</string>
-    <string name="home_low_storage">Less than 512 MB free. Packing and compacting need working space.</string>
+    <string name="home_low_storage">Only %1$s free. Packing and compacting need working space.</string>
     <string name="home_shizuku">Shizuku (Android 11+)</string>
     <string name="home_shizuku_not_needed">Not needed on this device (Android %1$d): direct file access is used for Android/data.</string>
     <string name="home_shizuku_needed">Android 11 and newer block direct access to Android/data. Shizuku is the lightweight way to write there without root.</string>
@@ -39,7 +39,7 @@
     <string name="home_shizuku_grant">Grant access</string>
     <string name="home_shizuku_ready">Shizuku ready</string>
     <string name="home_quick_actions">Quick actions</string>
-    <string name="home_flow">Pack a folder into .osw + .osw.idx</string>
+    <string name="home_flow">Pack a folder into \u2066.osw\u2069 + \u2066.osw.idx\u2069</string>
     <string name="home_custom_hint">Configure the in-game folder radio station</string>
     <string name="home_obb_hint">Replace files inside an OBB without repacking</string>
     <string name="home_package">Target package: %1$s</string>
@@ -87,7 +87,6 @@
     <string name="custom_icon_path">Icon path</string>
     <string name="custom_playback">Playback</string>
     <string name="custom_volume">Volume: %1$d%%</string>
-    <string name="custom_shuffle">Shuffle</string>
     <string name="custom_recursive">Include sub-folders</string>
     <string name="custom_enabled">Enabled</string>
     <string name="custom_autostart">Start automatically in game</string>
@@ -139,4 +138,12 @@
     <string name="custom_mode_sequential">Sequential</string>
     <string name="custom_mode_radio">Radio</string>
     <string name="custom_playback_hint">Random reshuffles every cycle, Sequential keeps file order, Radio joins mid-playlist like a live station.</string>
+    <string name="common_copy">Copy</string>
+    <string name="common_dismiss">Dismiss</string>
+    <string name="common_check_path">Check path</string>
+    <string name="picker_quick_picks">Direct folders (no picker)</string>
+    <string name="picker_fallback_notice">The system picker could not hand over this folder. Type the path above or pick one of the direct folders.</string>
+    <string name="error_last_crash">Previous session crashed</string>
+    <string name="error_last_crash_body">The last run stopped unexpectedly. The report below can be copied.</string>
+    <string name="error_unexpected">Unexpected error</string>
 </resources>

@@ -54,7 +54,7 @@ std::string ToStd(JNIEnv *env, jstring value) {
 }
 
 void ThrowGtt(JNIEnv *env, const gtt_error &err) {
-  jclass cls = env->FindClass("dev/gttdroid/app/native/GttNativeException");
+  jclass cls = env->FindClass("com/m5dev/gttdroid/native/GttNativeException");
   if (cls == nullptr) {
     return;
   }
@@ -185,18 +185,18 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *, void *) {
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_dev_gttdroid_app_native_GttNative_version(JNIEnv *env, jobject) {
+Java_com_m5dev_gttdroid_native_GttNative_version(JNIEnv *env, jobject) {
   return env->NewStringUTF("gtt-core " GTT_VERSION_STRING);
 }
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_dev_gttdroid_app_native_GttNative_opCreate(JNIEnv *, jobject) {
+Java_com_m5dev_gttdroid_native_GttNative_opCreate(JNIEnv *, jobject) {
   Op *op = new (std::nothrow) Op();
   return reinterpret_cast<jlong>(op);
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_dev_gttdroid_app_native_GttNative_opCancel(JNIEnv *, jobject,
+Java_com_m5dev_gttdroid_native_GttNative_opCancel(JNIEnv *, jobject,
                                                 jlong handle) {
   Op *op = OpOf(handle);
   if (op != nullptr) {
@@ -205,13 +205,13 @@ Java_dev_gttdroid_app_native_GttNative_opCancel(JNIEnv *, jobject,
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_dev_gttdroid_app_native_GttNative_opDestroy(JNIEnv *, jobject,
+Java_com_m5dev_gttdroid_native_GttNative_opDestroy(JNIEnv *, jobject,
                                                  jlong handle) {
   delete OpOf(handle);
 }
 
 extern "C" JNIEXPORT jobjectArray JNICALL
-Java_dev_gttdroid_app_native_GttNative_zipList(JNIEnv *env, jobject, jint fd,
+Java_com_m5dev_gttdroid_native_GttNative_zipList(JNIEnv *env, jobject, jint fd,
                                                jlong op_handle) {
   Op *op = OpOf(op_handle);
   gtt_error err{};
@@ -247,7 +247,7 @@ Java_dev_gttdroid_app_native_GttNative_zipList(JNIEnv *env, jobject, jint fd,
 }
 
 extern "C" JNIEXPORT jlongArray JNICALL
-Java_dev_gttdroid_app_native_GttNative_zipReplace(
+Java_com_m5dev_gttdroid_native_GttNative_zipReplace(
     JNIEnv *env, jobject, jint fd, jstring entry_name, jint source_fd,
     jlong size, jlong op_handle, jobject listener) {
   Op *op = OpOf(op_handle);
@@ -292,7 +292,7 @@ Java_dev_gttdroid_app_native_GttNative_zipReplace(
 }
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_dev_gttdroid_app_native_GttNative_zipExtract(JNIEnv *env, jobject, jint fd,
+Java_com_m5dev_gttdroid_native_GttNative_zipExtract(JNIEnv *env, jobject, jint fd,
                                                   jstring entry_name,
                                                   jint out_fd, jlong op_handle,
                                                   jobject listener) {
@@ -335,7 +335,7 @@ Java_dev_gttdroid_app_native_GttNative_zipExtract(JNIEnv *env, jobject, jint fd,
 }
 
 extern "C" JNIEXPORT jlongArray JNICALL
-Java_dev_gttdroid_app_native_GttNative_zipCompact(JNIEnv *env, jobject, jint fd,
+Java_com_m5dev_gttdroid_native_GttNative_zipCompact(JNIEnv *env, jobject, jint fd,
                                                   jint out_fd, jlong op_handle,
                                                   jobject listener) {
   Op *op = OpOf(op_handle);
@@ -439,7 +439,7 @@ void CloseOsu(OsuPair *pair) {
 }  // namespace
 
 extern "C" JNIEXPORT jlongArray JNICALL
-Java_dev_gttdroid_app_native_GttNative_oswInfo(JNIEnv *env, jobject, jint fd,
+Java_com_m5dev_gttdroid_native_GttNative_oswInfo(JNIEnv *env, jobject, jint fd,
                                                jint idx_fd, jlong op_handle) {
   Op *op = OpOf(op_handle);
   OsuPair pair;
@@ -457,7 +457,7 @@ Java_dev_gttdroid_app_native_GttNative_oswInfo(JNIEnv *env, jobject, jint fd,
 }
 
 extern "C" JNIEXPORT jobjectArray JNICALL
-Java_dev_gttdroid_app_native_GttNative_oswList(JNIEnv *env, jobject, jint fd,
+Java_com_m5dev_gttdroid_native_GttNative_oswList(JNIEnv *env, jobject, jint fd,
                                                jint idx_fd, jlong op_handle) {
   Op *op = OpOf(op_handle);
   OsuPair pair;
@@ -481,7 +481,7 @@ Java_dev_gttdroid_app_native_GttNative_oswList(JNIEnv *env, jobject, jint fd,
 }
 
 extern "C" JNIEXPORT jobjectArray JNICALL
-Java_dev_gttdroid_app_native_GttNative_oswPackDir(
+Java_com_m5dev_gttdroid_native_GttNative_oswPackDir(
     JNIEnv *env, jobject, jstring src_dir, jint osw_fd, jint idx_fd,
     jlong op_handle, jobject listener) {
   Op *op = OpOf(op_handle);
@@ -541,7 +541,7 @@ Java_dev_gttdroid_app_native_GttNative_oswPackDir(
 }
 
 extern "C" JNIEXPORT jlongArray JNICALL
-Java_dev_gttdroid_app_native_GttNative_oswUnpack(
+Java_com_m5dev_gttdroid_native_GttNative_oswUnpack(
     JNIEnv *env, jobject, jint fd, jint idx_fd, jstring dst_dir,
     jboolean overwrite, jlong op_handle, jobject listener) {
   Op *op = OpOf(op_handle);
@@ -573,7 +573,7 @@ Java_dev_gttdroid_app_native_GttNative_oswUnpack(
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_dev_gttdroid_app_native_GttNative_audioProbe(JNIEnv *env, jobject, jint fd,
+Java_com_m5dev_gttdroid_native_GttNative_audioProbe(JNIEnv *env, jobject, jint fd,
                                                   jstring file_name) {
   if (fd < 0) {
     ThrowMessage(env, GTT_ERR_INVALID_ARGUMENT, "invalid file descriptor");
@@ -596,7 +596,7 @@ Java_dev_gttdroid_app_native_GttNative_audioProbe(JNIEnv *env, jobject, jint fd,
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_dev_gttdroid_app_native_GttNative_radioWriteConfig(
+Java_com_m5dev_gttdroid_native_GttNative_radioWriteConfig(
     JNIEnv *env, jobject, jstring path, jstring station_name, jstring folder,
     jstring icon, jint volume, jboolean shuffle, jstring playback_mode,
     jstring mode, jboolean enabled, jboolean autostart, jboolean recursive) {
@@ -629,7 +629,7 @@ Java_dev_gttdroid_app_native_GttNative_radioWriteConfig(
 }
 
 extern "C" JNIEXPORT jobjectArray JNICALL
-Java_dev_gttdroid_app_native_GttNative_radioReadConfig(JNIEnv *env, jobject,
+Java_com_m5dev_gttdroid_native_GttNative_radioReadConfig(JNIEnv *env, jobject,
                                                        jstring path) {
   gttradio::StationConfig config;
   std::vector<std::string> warnings;
@@ -654,7 +654,7 @@ Java_dev_gttdroid_app_native_GttNative_radioReadConfig(JNIEnv *env, jobject,
 }
 
 extern "C" JNIEXPORT jobjectArray JNICALL
-Java_dev_gttdroid_app_native_GttNative_radioScan(JNIEnv *env, jobject,
+Java_com_m5dev_gttdroid_native_GttNative_radioScan(JNIEnv *env, jobject,
                                                  jstring folder,
                                                  jboolean recursive) {
   gttradio::ScanOptions options;
@@ -677,7 +677,7 @@ Java_dev_gttdroid_app_native_GttNative_radioScan(JNIEnv *env, jobject,
 }
 
 extern "C" JNIEXPORT jobjectArray JNICALL
-Java_dev_gttdroid_app_native_GttNative_radioRescan(
+Java_com_m5dev_gttdroid_native_GttNative_radioRescan(
     JNIEnv *env, jobject, jstring folder, jstring manifest_path,
     jboolean recursive, jboolean write_manifest) {
   const std::string root = ToStd(env, folder);

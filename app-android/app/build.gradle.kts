@@ -5,12 +5,12 @@ plugins {
 }
 
 android {
-    namespace = "dev.gttdroid.app"
+    namespace = "com.m5dev.gttdroid"
     compileSdk = 35
     ndkVersion = "27.2.12479018"
 
     defaultConfig {
-        applicationId = "dev.gttdroid.app"
+        applicationId = "com.m5dev.gttdroid"
         minSdk = 24
         targetSdk = 35
         versionCode = 1

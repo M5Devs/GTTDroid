@@ -27,7 +27,7 @@
     <string name="home_storage">التخزين</string>
     <string name="home_free">المساحة الحرة</string>
     <string name="home_total">المساحة الكلية</string>
-    <string name="home_low_storage">أقل من 512 ميغابايت حرة. التجميع والضغط يحتاجان مساحة عمل.</string>
+    <string name="home_low_storage">المساحة الحرة %1$s فقط. التجميع والضغط يحتاجان مساحة عمل.</string>
     <string name="home_shizuku">Shizuku (أندرويد 11+)</string>
     <string name="home_shizuku_not_needed">لا حاجة إليه على هذا الجهاز (أندرويد %1$d): الوصول المباشر إلى Android/data متاح.</string>
     <string name="home_shizuku_needed">أندرويد 11 وما بعده يمنع الوصول المباشر إلى Android/data. Shizuku طريقة خفيفة للكتابة هناك بدون روت.</string>
@@ -39,7 +39,7 @@
     <string name="home_shizuku_grant">منح الصلاحية</string>
     <string name="home_shizuku_ready">Shizuku جاهز</string>
     <string name="home_quick_actions">إجراءات سريعة</string>
-    <string name="home_flow">حوّل مجلدًا إلى ‎.osw‎ + ‎.osw.idx‎</string>
+    <string name="home_flow">حوّل مجلدًا إلى \u2066.osw\u2069 + \u2066.osw.idx\u2069</string>
     <string name="home_custom_hint">اضبط محطة الراديو من مجلد داخل اللعبة</string>
     <string name="home_obb_hint">استبدل ملفات داخل OBB دون إعادة تجميع</string>
     <string name="home_package">حزمة الهدف: %1$s</string>
@@ -47,24 +47,24 @@
     <string name="home_no_assets">لا يحتوي GTTDroid على أي أصول من اللعبة. استخدم نسختك القانونية من GTA: San Andreas.</string>
 
     <string name="studio_title">استوديو الراديو</string>
-    <string name="studio_subtitle">حوّل مجلد ملفات MP3/WAV إلى زوج ‎.osw‎ + ‎.osw.idx‎.</string>
+    <string name="studio_subtitle">حوّل مجلد ملفات MP3/WAV إلى زوج \u2066.osw\u2069 + \u2066.osw.idx\u2069.</string>
     <string name="studio_source">مجلد المصدر</string>
     <string name="studio_path_label">مسار المجلد</string>
     <string name="studio_pick_folder">اختر مجلدًا (SAF)</string>
     <string name="studio_scan">فحص</string>
     <string name="studio_import_hint">تُنسخ مجلدات SAF إلى نسخة عمل مؤقتة؛ المسار المباشر يُفحص في مكانه.</string>
     <string name="studio_track_count">%1$d مقطوعات</string>
-    <string name="studio_no_tracks">لا توجد ملفات ‎.mp3/.wav/.ogg‎ في هذا المجلد.</string>
+    <string name="studio_no_tracks">لا توجد ملفات \u2066.mp3/.wav/.ogg\u2069 في هذا المجلد.</string>
     <string name="studio_warnings">تحذيرات</string>
     <string name="studio_output">الناتج</string>
-    <string name="studio_pack">تجميع ‎.osw‎ + ‎.osw.idx‎</string>
-    <string name="studio_osw">ملف ‎.osw‎</string>
-    <string name="studio_idx">ملف ‎.idx‎</string>
+    <string name="studio_pack">تجميع \u2066.osw\u2069 + \u2066.osw.idx\u2069</string>
+    <string name="studio_osw">ملف \u2066.osw\u2069</string>
+    <string name="studio_idx">ملف \u2066.idx\u2069</string>
     <string name="studio_packed">تم التجميع</string>
     <string name="studio_packed_value">%1$d ملفات، %2$s</string>
     <string name="studio_export">تصدير إلى مجلد</string>
     <string name="studio_restore">استعادة النسخة الاحتياطية</string>
-    <string name="studio_backup_hint">يُحفظ الأرشيف السابق بامتداد ‎.bak‎ قبل الاستبدال.</string>
+    <string name="studio_backup_hint">يُحفظ الأرشيف السابق بامتداد \u2066.bak\u2069 قبل الاستبدال.</string>
     <string name="common_cancel">إلغاء</string>
     <string name="common_working">جارٍ العمل…</string>
 
@@ -80,14 +80,13 @@
     <string name="custom_station">المحطة</string>
     <string name="custom_station_name">اسم المحطة</string>
     <string name="custom_folder">مجلد الموسيقى (مسار تقرأه اللعبة)</string>
-    <string name="custom_import_folder">استيراد مجلد إلى ‎/sdcard/Music‎</string>
-    <string name="custom_path_hint">يجب أن تستطيع اللعبة قراءة هذا المسار، مثل ‎/sdcard/Music/Mahraganat‎.</string>
+    <string name="custom_import_folder">استيراد مجلد إلى \u2066/sdcard/Music\u2069</string>
+    <string name="custom_path_hint">يجب أن تستطيع اللعبة قراءة هذا المسار، مثل \u2066/sdcard/Music/Mahraganat\u2069.</string>
     <string name="custom_icon">أيقونة المحطة</string>
     <string name="custom_pick_icon">اختر صورة</string>
     <string name="custom_icon_path">مسار الأيقونة</string>
     <string name="custom_playback">التشغيل</string>
     <string name="custom_volume">الصوت: %1$d%%</string>
-    <string name="custom_shuffle">عشوائي</string>
     <string name="custom_recursive">تضمين المجلدات الفرعية</string>
     <string name="custom_enabled">مُفعّل</string>
     <string name="custom_autostart">البدء تلقائيًا في اللعبة</string>
@@ -124,7 +123,7 @@
     <string name="about_engine">المحرك</string>
     <string name="about_license">الترخيص</string>
     <string name="about_license_title">الترخيص</string>
-    <string name="about_license_body">GTTDroid برنامج حر بموجب رخصة GNU GPL v3 أو أحدث. لا يحتوي على أصول اللعبة وليس تابعًا لـ Rockstar Games.</string>
+    <string name="about_license_body">GTTDroid برنامج حر بموجب رخصة GNU GPL v3 أو أحدث. لا يحتوي على أصول اللعبة وليس تابعًا لشركة \u2066Rockstar Games\u2069.</string>
     <string name="about_links">روابط</string>
     <string name="about_source">الشيفرة المصدرية</string>
     <string name="about_coffee">اشترِ لي قهوة</string>
@@ -139,4 +138,12 @@
     <string name="custom_mode_sequential">تسلسلي</string>
     <string name="custom_mode_radio">راديو</string>
     <string name="custom_playback_hint">العشوائي يعيد الخلط كل دورة، والتسلسلي يحفظ ترتيب الملفات، والراديو يبدأ من منتصف القائمة كمحطة حية.</string>
+    <string name="common_copy">نسخ</string>
+    <string name="common_dismiss">إغلاق</string>
+    <string name="common_check_path">فحص المسار</string>
+    <string name="picker_quick_picks">مجلدات مباشرة (بدون منتقي)</string>
+    <string name="picker_fallback_notice">لم يسلّم منتقي النظام هذا المجلد. اكتب المسار أعلاه أو اختر أحد المجلدات المباشرة.</string>
+    <string name="error_last_crash">تعطّل التشغيل السابق</string>
+    <string name="error_last_crash_body">توقف التشغيل الأخير بشكل غير متوقع. يمكن نسخ التقرير أدناه.</string>
+    <string name="error_unexpected">خطأ غير متوقع</string>
 </resources>

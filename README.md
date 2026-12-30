@@ -7,8 +7,8 @@ heavy lifting can be shared by an Android UI, a desktop UI and command-line user
 | Component | Milestone | Status | Description |
 |---|---|---|---|
 | [`gtt-core`](gtt-core/) | M1 | **this repository** | Portable C11/C++17 library: surgical STORE-ZIP/OBB patcher and `.osw` audio archive packer/unpacker. No Android/JNI dependencies. |
-| [`gtt-radio-plugin`](gtt-radio-plugin/) | M2 | placeholder | Custom radio station plugin (AML / C++). |
-| [`app-android`](app-android/) | M3 | placeholder | Kotlin + Jetpack Compose UI with a thin JNI bridge over `gtt-core`. |
+| [`gtt-radio-plugin`](gtt-radio-plugin/) | M2 | implemented | Custom radio station plugin (AML / C++). |
+| [`app-android`](app-android/) | M3 | implemented | Kotlin + Jetpack Compose UI with a thin JNI bridge over `gtt-core`. |
 
 ## Design constraints
 
