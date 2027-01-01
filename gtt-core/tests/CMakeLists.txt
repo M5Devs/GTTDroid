@@ -19,6 +19,9 @@ target_include_directories(gtt_test_support PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/../src
   ${CMAKE_CURRENT_SOURCE_DIR}/../src/io
   ${CMAKE_CURRENT_SOURCE_DIR}/../src/osw
+  ${CMAKE_CURRENT_SOURCE_DIR}/../src/audio
+  ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/minimp3
+  ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/shine
 )
 if(NOT MSVC)
   target_compile_options(gtt_test_support PRIVATE -Wall -Wextra)
@@ -52,6 +55,7 @@ gtt_add_test(gtt-test-id3 test_id3.c)
 gtt_add_test(gtt-test-window test_window.c)
 gtt_add_test(gtt-test-obb test_obb.c)
 gtt_add_test(gtt-test-rebuild test_rebuild_dedup.c)
+gtt_add_test(gtt-test-convert test_convert.c)
 
 # Cross-checks against independent implementations (Python standard library).
 find_program(GTT_PYTHON3 NAMES python3 python)
@@ -71,5 +75,5 @@ else()
 endif()
 
 set_tests_properties(gtt-test-crc32 gtt-test-io gtt-test-zip gtt-test-osw gtt-test-id3
-                     gtt-test-window gtt-test-obb gtt-test-rebuild
-  PROPERTIES TIMEOUT 120)
+                     gtt-test-window gtt-test-obb gtt-test-rebuild gtt-test-convert
+  PROPERTIES TIMEOUT 300)

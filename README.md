@@ -67,8 +67,11 @@ gtt-cli osw info   GENRL.osw GENRL.osw.idx
 gtt-cli osw list   GENRL.osw GENRL.osw.idx
 gtt-cli osw list   VANILLA.osw                  # no .idx: vanilla OBB copy
 gtt-cli osw pack   ./GENRL GENRL.osw            # --all keeps non sound_/track_ files
+gtt-cli osw profile GENRL.osw -                  # what the station's slots play at
 gtt-cli osw apply  GENRL.osw - ./my-music out.osw   # slot-preserving rebuild
-gtt-cli osw estimate GENRL.osw - ./my-music      # exact output size, writes nothing
+gtt-cli osw apply  GENRL.osw - ./my-music out.osw --rate 32000 --channels 1
+gtt-cli osw estimate GENRL.osw - ./my-music      # output size, nothing is written
+gtt-cli osw convert in.mp3 out.mp3 --rate 32000 --channels 1   # one file
 gtt-cli osw unpack GENRL.osw GENRL.osw.idx ./GENRL-out   # --force overwrites
 
 # misc
@@ -96,8 +99,9 @@ compilation:
   and the result is streamed once into `<CODE>.osw.tmp` next to the
   destination before being renamed into place. Nothing is extracted to the app
   cache;
-* **the size is known before writing.** `oswEstimate` returns the exact `.osw`
-  and `.idx` sizes from the track headers, so the screen shows
+* **the size is known before writing.** `oswEstimate` returns the `.osw`
+  and `.idx` sizes from the track headers (exact unless tracks are converted),
+  so the screen shows
   "~68 MB needed - 1.4 GB free" and Apply is disabled instead of failing
   halfway; an `ENOSPC` from the kernel is reported as `GTT_ERR_NO_SPACE` with
   the same numbers and never asks the user to delete personal files;
@@ -106,9 +110,25 @@ compilation:
   `streams/<CODE>.osw`, then a root-level `<CODE>.osw`; when nothing matches,
   the app logs the `.osw` paths the OBB actually contains.
 
-1. Pick a folder of MP3/WAV files.
+1. Pick a folder of MP3/WAV files and untick what you do not want: only the
+   selected tracks reach the station.
 2. Pick the station (Radio Los Santos is preselected).
 3. Tap *Apply* and then *Open GTA: SA*.
+
+### Why tracks used to play slow
+
+A GTA: SA mobile slot plays MPEG audio at whatever sample rate and channel
+count its frames carry: 32 kHz mono and 44.1 kHz stereo therefore play at
+different speeds and pitches. Since `0.4`, gtt-core reads the format out of the
+station's own music slots (`gtt_osw_detect_profile`) and converts every track
+that does not match it: decode (minimp3), resample, encode (shine) at the slot
+rate, in 64 KB windows, so a 44.1 kHz stereo download plays exactly like the
+vanilla track it replaced. Slots that cannot be parsed fall back to 32 kHz mono,
+which is what the shipping stations use. The screen shows the decision
+("44.1 kHz Stereo -> 32 kHz Mono, converted automatically") and the advanced row
+lets you force a format for modded APKs. Because conversion changes the output
+size, the estimate is marked approximate (`oswEstimate` reports
+`approximate=1`).
 
 Android 11+ hides `Android/data`, so the app asks once for the game's `files`
 folder through the system picker; nothing needs root, Shizuku or AML.
@@ -126,6 +146,13 @@ generated at build time.
   `.osw.idx` binary layout.
 * [`gtt-core/docs/ZIP_OBB.md`](gtt-core/docs/ZIP_OBB.md) — what the ZIP patcher
   does and does not support.
+
+## Third-party code
+
+`gtt-core` vendors two unmodified third-party file sets -- minimp3 (CC0) for
+decoding and shine (LGPL-2.0-or-later) for encoding -- both only used by the
+audio converter. Versions, upstream links and why those licenses are compatible
+with GPL-3.0 are in [`gtt-core/third_party/NOTICE.md`](gtt-core/third_party/NOTICE.md).
 
 ## License
 

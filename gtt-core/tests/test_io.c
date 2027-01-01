@@ -7,12 +7,16 @@
 
 #include <stdio.h>
 #include <string.h>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 #include "gtt/gtt_crc32.h"
 #include "gtt/gtt_error.h"
 #include "gtt/gtt_file.h"
 #include "gtt/gtt_io.h"
 #include "gtt/gtt_mem.h"
+#include "gtt_dir.h"
 #include "gtt_internal.h"
 #include "gtt_test.h"
 
@@ -192,6 +196,49 @@ static void test_mkdir_parents(void) {
     test_rmrf(dir);
 }
 
+static void test_dir_collect_follows_file_links(void) {
+    /* The app stages a user's selection as links; a link to a file must be
+     * collected like the file itself, and a link to a directory must be
+     * ignored rather than walked. */
+    const char *dir = test_tmpdir();
+    char real[700];
+    char link[700];
+    char dir_link[700];
+    char sub[700];
+    gtt_file_list list;
+    gtt_error err;
+
+    gtt_error_clear(&err);
+    snprintf(real, sizeof(real), "%s/track.mp3", dir);
+    snprintf(link, sizeof(link), "%s/link.mp3", dir);
+    snprintf(sub, sizeof(sub), "%s/Sub", dir);
+    snprintf(dir_link, sizeof(dir_link), "%s/SubLink", dir);
+    CHECK(test_write_file(real, "abc", 3) == 0);
+    CHECK(symlink(real, link) == 0);
+    CHECK(gtt_mkdir_parents(sub, &err) == GTT_OK);
+    (void)symlink(sub, dir_link);
+
+    gtt_file_list_init(&list);
+    CHECK(gtt_dir_collect(dir, &list, &err) == GTT_OK);
+    {
+        size_t found = 0;
+        size_t i;
+        for (i = 0; i < list.count; i++) {
+            if (strcmp(list.items[i].rel_path, "link.mp3") == 0) {
+                found++;
+                CHECK_EQ_U64(list.items[i].size, 3);
+            }
+        }
+        CHECK_MSG(found == 1, "a link to a file was not collected");
+        /* SubLink must not be descended into: only "link.mp3" and
+         * "track.mp3" (and nothing from a walked loop) are listed. */
+        CHECK_MSG(list.count <= 3, "%zu entries, the directory link was walked",
+                  list.count);
+    }
+    gtt_file_list_free(&list);
+    test_rmrf(dir);
+}
+
 TEST_MAIN_BEGIN()
 RUN(test_mem_stream_roundtrip);
 RUN(test_mem_stream_read_only);
@@ -201,4 +248,5 @@ RUN(test_name_policy);
 RUN(test_status_strings);
 RUN(test_error_set);
 RUN(test_mkdir_parents);
+RUN(test_dir_collect_follows_file_links);
 TEST_MAIN_END()

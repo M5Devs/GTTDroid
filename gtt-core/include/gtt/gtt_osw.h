@@ -12,6 +12,8 @@
 #include <stdint.h>
 
 #include "gtt/gtt.h"
+#include "gtt/gtt_audio.h"
+#include "gtt/gtt_convert.h"
 #include "gtt/gtt_error.h"
 #include "gtt/gtt_io.h"
 
@@ -71,9 +73,44 @@ size_t gtt_osw_count(const gtt_osw *osw);
 const gtt_osw_entry *gtt_osw_entry_at(const gtt_osw *osw, size_t index);
 const gtt_osw_entry *gtt_osw_find(const gtt_osw *osw, const char *name);
 
+/*
+ * Reads up to len bytes at `offset` inside an entry payload, leaving the stream
+ * position unchanged. Used to parse the head of a slot without extracting the
+ * tens of megabytes behind it.
+ */
+gtt_status gtt_osw_read_entry(gtt_osw *osw, const gtt_osw_entry *entry,
+                              uint64_t offset, void *buf, size_t len,
+                              size_t *out_read, gtt_error *err);
+
 /* Streams one entry to out; verifies the CRC when the archive provides one. */
 gtt_status gtt_osw_extract(gtt_osw *osw, const gtt_osw_entry *entry,
                            gtt_stream *out, gtt_error *err);
+
+/*
+ * The audio format of a station's music slots, read from the archive: what the
+ * game will play the replaced slots at. When it cannot be determined the
+ * fallback is mono 32 kHz, the vanilla layout.
+ */
+typedef struct gtt_osw_profile {
+    int found;            /* at least one slot had a parseable MPEG frame */
+    int sample_rate;      /* Hz: the mode of the music slots, else 32000 */
+    int channels;         /* 1 or 2: the mode of the music slots, else 1 */
+    int bitrate_kbps;     /* of the representative slot, 0 when unknown */
+    uint32_t slots_seen;  /* entries at or above the size threshold */
+    uint32_t slots_parsed;/* of those, entries with a valid MPEG frame */
+    uint32_t slots_agreeing; /* slots sharing the reported format */
+    const char *slot_name;   /* representative slot, owned by the gtt_osw */
+} gtt_osw_profile;
+
+void gtt_osw_profile_init(gtt_osw_profile *profile);
+
+/*
+ * Inspects the first MPEG frame of every entry >= min_size (0 -> 800 KiB) and
+ * reports the most common (sample_rate, channels). Never guesses: `found` is 0
+ * when no slot could be parsed, and the fallback fields stay at mono 32 kHz.
+ */
+gtt_status gtt_osw_detect_profile(gtt_osw *osw, uint64_t min_size,
+                                  gtt_osw_profile *out, gtt_error *err);
 
 typedef struct gtt_osw_pack_options {
     /*
@@ -110,6 +147,18 @@ typedef struct gtt_osw_rebuild_options {
     /* Entries at least this large are treated as music and replaced. */
     uint64_t replace_min_size; /* 0 -> 800 KiB */
     int strip_id3;             /* default 1 */
+    /*
+     * 1 (default): convert each track to the station's slot format, so the
+     * game plays it at the right speed and pitch. The target is the detected
+     * slot profile; when the archive has no parseable slot the fallback is
+     * mono 32 kHz. A track that already matches is copied untouched.
+     */
+    int match_slot_audio;
+    /* 0 -> detect from the source archive (fallback mono 32 kHz). Non-zero
+     * forces a format, for a modded APK or a deliberate test. */
+    int target_sample_rate;
+    int target_channels;
+    int bitrate_kbps; /* 0 -> 96 mono / 128 stereo at the target rate */
     /*
      * 1 (default): write each unique track once, even when it fills several
      * music slots; those slots share one (offset, size) pair in the .idx.
@@ -149,9 +198,14 @@ typedef struct gtt_osw_rebuild_estimate {
     uint32_t replaced;  /* music slots that will change */
     uint32_t entries;   /* total slots in the source archive */
     int fits_index;     /* 0 when the result would not fit the 32-bit .idx */
+    int target_sample_rate; /* what the slots will play at */
+    int target_channels;
+    uint32_t converted; /* tracks that will be re-encoded, not copied */
+    int approximate;    /* 1: osw_bytes is an estimate of the converted size */
+    int profile_found;  /* 1: the target came from the archive, not fallback */
 } gtt_osw_rebuild_estimate;
 
-gtt_status gtt_osw_rebuild_estimate_bytes(const gtt_osw *src,
+gtt_status gtt_osw_rebuild_estimate_bytes(gtt_osw *src,
                                           const char *tracks_dir,
                                           const gtt_osw_rebuild_options *opts,
                                           gtt_osw_rebuild_estimate *out,

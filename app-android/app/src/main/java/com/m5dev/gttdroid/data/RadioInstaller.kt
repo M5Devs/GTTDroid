@@ -114,16 +114,25 @@ class RadioInstaller(
                 ?.let { SafFiles.size(context, it) } ?: 0L
             if (osw + idx > 0L) return osw.coerceAtLeast(0L) + idx.coerceAtLeast(0L)
         }
-        val target = StorageAccess.streamsDir()
-        val osw = File(target, "$code.osw").length()
-        val idx = File(target, "$code.osw.idx").length()
+        val streams = StorageAccess.streamsDir()
+        val osw = File(streams, "$code.osw").length()
+        val idx = File(streams, "$code.osw.idx").length()
         return osw.coerceAtLeast(0L) + idx.coerceAtLeast(0L)
     }
 
     private fun treeUri(): Uri? = prefs.gameFilesUri?.let { Uri.parse(it) }
 
-    /** Exact size of the archive an install would write, or null without a source. */
-    suspend fun estimate(code: String, tracksDir: String, obbUri: Uri?): InstallEstimate? =
+    /**
+     * Size of the archive an install would write, or null without a source.
+     * Byte exact, unless [target] needs conversion and the tracks are not at
+     * the slot format already: then it is an estimate and says so.
+     */
+    suspend fun estimate(
+        code: String,
+        tracksDir: String,
+        obbUri: Uri?,
+        target: AudioTarget = AudioTarget.Auto,
+    ): InstallEstimate? =
         withContext(Dispatchers.IO) {
             val source = openSource(code, obbUri) ?: return@withContext null
             source.use { src ->
@@ -135,6 +144,8 @@ class RadioInstaller(
                                 src.idx?.fd ?: -1,
                                 tracksDir,
                                 REPLACE_MIN_BYTES,
+                                target.nativeRate,
+                                target.nativeChannels,
                                 op,
                             )
                             is Source.InObb -> GttNative.oswEstimateFromObb(
@@ -142,6 +153,8 @@ class RadioInstaller(
                                 src.entry,
                                 tracksDir,
                                 REPLACE_MIN_BYTES,
+                                target.nativeRate,
+                                target.nativeChannels,
                                 op,
                             )
                         }
@@ -152,30 +165,66 @@ class RadioInstaller(
         }
 
     /**
+     * The format the station's music slots play at, read from the head of each
+     * slot. Null when the station cannot be opened.
+     */
+    suspend fun stationProfile(code: String, obbUri: Uri?): StationAudioProfile? =
+        withContext(Dispatchers.IO) {
+            val source = openSource(code, obbUri) ?: return@withContext null
+            source.use { src ->
+                val result = runGtt {
+                    withNativeOp { op ->
+                        when (src) {
+                            is Source.Local -> GttNative.oswProfile(
+                                src.osw.fd,
+                                src.idx?.fd ?: -1,
+                                REPLACE_MIN_BYTES,
+                                op,
+                            )
+                            is Source.InObb -> GttNative.oswProfileFromObb(
+                                src.obb.fd,
+                                src.entry,
+                                REPLACE_MIN_BYTES,
+                                op,
+                            )
+                        }
+                    }
+                }
+                when (result) {
+                    is GttResult.Ok -> StationAudioProfile.parse(result.value)
+                    is GttResult.Err -> null
+                }
+            }
+        }
+
+    /**
      * @param tracksDir folder with the user's audio, already scanned.
      * @param obbUri user-picked OBB, used when the station file is not in
      *   STREAMS yet (Android 11+ cannot open `Android/obb` by path).
      * @param mode how the archive reaches the game folder. The screen starts
      *   from `StorageReport.preferred` and lets the user switch.
+     * @param target audio format for the replaced slots; [AudioTarget.Auto]
+     *   follows the station, which is what stops tracks playing slow.
      */
     suspend fun apply(
         code: String,
         tracksDir: String,
         obbUri: Uri?,
         mode: StorageMode,
+        target: AudioTarget = AudioTarget.Auto,
         onStage: (Stage) -> Unit,
         onProgress: (Long, Long) -> Unit,
     ): InstallResult = withContext(Dispatchers.IO) {
         onStage(Stage.EXTRACTING)
-        val estimate = estimate(code, tracksDir, obbUri)
+        val estimate = estimate(code, tracksDir, obbUri, target)
             ?: throw InstallException(Failure.NO_ORIGINAL)
         /* Our own leftovers go first, so they cannot hide free space. */
         cleanStaleTemp()
-        val target = StorageAccess.streamsDir()
+        val streams = StorageAccess.streamsDir()
         /* The game lives on the shared volume even when the path is blocked,
          * so ask the volume, not our private folder. */
         val free = listOf(
-            target.absolutePath,
+            streams.absolutePath,
             "/storage/emulated/0",
             context.filesDir.absolutePath,
         ).map { Storage.freeBytes(it) }.firstOrNull { it > 0 } ?: -1L
@@ -190,14 +239,15 @@ class RadioInstaller(
                 StorageMode.DIRECT -> {
                     /* Probe before rebuilding: a missing grant or a ROM block
                      * must be a sentence, not a half-written archive. */
-                    val probe = StorageAccess.probe(target, "$code.probe")
-                    if (!probe.ok) throw writeBlocked(target, probe)
-                    installDirect(code, target, tracksDir, obbUri, listener, onStage)
+                    val probe = StorageAccess.probe(streams, "$code.probe")
+                    if (!probe.ok) throw writeBlocked(streams, probe)
+                    installDirect(code, streams, tracksDir, obbUri, audioTarget, listener, onStage)
                 }
-                StorageMode.SHIZUKU -> installShizuku(code, tracksDir, obbUri, listener, onStage)
+                StorageMode.SHIZUKU ->
+                    installShizuku(code, tracksDir, obbUri, audioTarget, listener, onStage)
                 StorageMode.SAF -> {
-                    val tree = treeUri() ?: throw writeBlocked(target, null)
-                    installTree(code, tree, tracksDir, obbUri, listener, onStage)
+                    val tree = treeUri() ?: throw writeBlocked(streams, null)
+                    installTree(code, tree, tracksDir, obbUri, audioTarget, listener, onStage)
                 }
             }
         } catch (error: InstallException) {
@@ -206,7 +256,7 @@ class RadioInstaller(
             ErrorCenter.report("Radio install", error)
             throw InstallException(
                 Failure.WRITE_FAILED,
-                diagnostics = writeDiagnostics(target) + "\nexception=" +
+                diagnostics = writeDiagnostics(streams) + "\nexception=" +
                     ErrorCenter.describe(error),
             )
         }
@@ -428,6 +478,7 @@ class RadioInstaller(
         dir: File,
         tracksDir: String,
         obbUri: Uri?,
+        audioTarget: AudioTarget,
         listener: ProgressListener,
         onStage: (Stage) -> Unit,
     ): InstallResult {
@@ -443,7 +494,7 @@ class RadioInstaller(
                 val built = openForWrite(tmpOsw).use { oswPfd ->
                     openForWrite(tmpIdx).use { idxPfd ->
                         onStage(Stage.CLEANING)
-                        rebuildInto(src, tracksDir, oswPfd, idxPfd, listener)
+                        rebuildInto(src, tracksDir, oswPfd, idxPfd, audioTarget, listener)
                     }
                 }
                 onStage(Stage.INSTALLING)
@@ -482,6 +533,7 @@ class RadioInstaller(
         code: String,
         tracksDir: String,
         obbUri: Uri?,
+        audioTarget: AudioTarget,
         listener: ProgressListener,
         onStage: (Stage) -> Unit,
     ): InstallResult {
@@ -504,7 +556,7 @@ class RadioInstaller(
                 openForWrite(stageOsw).use { oswPfd ->
                     openForWrite(stageIdx).use { idxPfd ->
                         onStage(Stage.CLEANING)
-                        rebuildInto(src, tracksDir, oswPfd, idxPfd, listener)
+                        rebuildInto(src, tracksDir, oswPfd, idxPfd, audioTarget, listener)
                     }
                 }
             }
@@ -553,6 +605,7 @@ class RadioInstaller(
         tree: Uri,
         tracksDir: String,
         obbUri: Uri?,
+        audioTarget: AudioTarget,
         listener: ProgressListener,
         onStage: (Stage) -> Unit,
     ): InstallResult {
@@ -574,7 +627,7 @@ class RadioInstaller(
                         ?: throw InstallException(Failure.WRITE_FAILED)
                     idxPfd.use {
                         onStage(Stage.CLEANING)
-                        rebuildInto(src, tracksDir, oswPfd, idxPfd, listener)
+                        rebuildInto(src, tracksDir, oswPfd, idxPfd, audioTarget, listener)
                     }
                 }
             }
@@ -598,6 +651,7 @@ class RadioInstaller(
         tracksDir: String,
         osw: ParcelFileDescriptor,
         idx: ParcelFileDescriptor,
+        audioTarget: AudioTarget,
         listener: ProgressListener,
     ): BuildOutcome {
         val result = runGtt {
@@ -611,6 +665,8 @@ class RadioInstaller(
                         idx.fd,
                         REPLACE_MIN_BYTES,
                         true,
+                        audioTarget.nativeRate,
+                        audioTarget.nativeChannels,
                         op,
                         listener,
                     )

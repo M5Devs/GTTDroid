@@ -93,6 +93,11 @@ object GttNative {
      * Rebuilds a station archive: entries >= [minSize] are replaced
      * round-robin by the tracks in [tracksDir], smaller ones are kept.
      * Pass [idxFd] = -1 for a vanilla OBB archive without an .idx.
+     *
+     * [targetRate]/[targetChannels] = 0 follow the station's own slots: every
+     * track whose format differs is decoded, resampled and re-encoded at the
+     * rate the slot plays at, so it is not slowed down or pitched. Non-zero
+     * forces a format.
      * Returns lines: replaced=, entries=, bytes=, warning=...
      */
     external fun oswRebuild(
@@ -103,6 +108,8 @@ object GttNative {
         outIdxFd: Int,
         minSize: Long,
         stripId3: Boolean,
+        targetRate: Int,
+        targetChannels: Int,
         op: Long,
         listener: ProgressListener?,
     ): Array<String>
@@ -120,19 +127,43 @@ object GttNative {
         outIdxFd: Int,
         minSize: Long,
         stripId3: Boolean,
+        targetRate: Int,
+        targetChannels: Int,
         op: Long,
         listener: ProgressListener?,
     ): Array<String>
 
     /**
-     * Exact size of the archive an install would write, as
-     * `osw=|idx=|replaced=|entries=|fits=`.
+     * The audio format a station's music slots play at, read from the head of
+     * each slot: `found=|rate=|channels=|bitrate=|slots=|parsed=|agree=|name=`.
+     */
+    external fun oswProfile(
+        fd: Int,
+        idxFd: Int,
+        minSize: Long,
+        op: Long,
+    ): String
+
+    /** [oswProfile] for a station stored inside an OBB entry. */
+    external fun oswProfileFromObb(
+        obbFd: Int,
+        entryName: String,
+        minSize: Long,
+        op: Long,
+    ): String
+
+    /**
+     * Size of the archive an install would write, as
+     * `osw=|idx=|replaced=|entries=|fits=|rate=|channels=|converted=|approximate=|profile=`.
+     * Byte exact unless tracks are converted, where `approximate=1` says so.
      */
     external fun oswEstimate(
         fd: Int,
         idxFd: Int,
         tracksDir: String,
         minSize: Long,
+        targetRate: Int,
+        targetChannels: Int,
         op: Long,
     ): String
 
@@ -142,6 +173,8 @@ object GttNative {
         entryName: String,
         tracksDir: String,
         minSize: Long,
+        targetRate: Int,
+        targetChannels: Int,
         op: Long,
     ): String
 

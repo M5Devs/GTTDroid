@@ -24,6 +24,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "gtt/gtt_audio.h"
+#include "gtt/gtt_convert.h"
 #include "gtt/gtt_file.h"
 #include "gtt/gtt_id3.h"
 #include "gtt/gtt_osw.h"
@@ -69,7 +71,57 @@ void gtt_osw_rebuild_options_init(gtt_osw_rebuild_options *opts) {
     opts->replace_min_size = GTT_OSW_DEFAULT_REPLACE_MIN;
     opts->strip_id3 = 1;
     opts->dedupe_tracks = 1;
+    opts->match_slot_audio = 1;
     opts->buffer_size = GTT_DEFAULT_BUFFER_SIZE;
+}
+
+/*
+ * Resolves the format the replaced slots will play at: the archive's own slot
+ * profile unless the caller forced one, falling back to mono 32 kHz. Filling a
+ * gtt_convert_options here keeps the write path and the estimate identical.
+ */
+static gtt_status resolve_target(gtt_osw *src,
+                                 const gtt_osw_rebuild_options *opts,
+                                 gtt_convert_options *cv,
+                                 gtt_osw_profile *prof, gtt_error *err) {
+    gtt_status st = GTT_OK;
+
+    gtt_convert_options_init(cv);
+    gtt_osw_profile_init(prof);
+    cv->log = opts->log;
+    cv->log_user = opts->log_user;
+    cv->buffer_size = opts->buffer_size;
+    cv->bitrate_kbps = opts->bitrate_kbps;
+    if (!opts->match_slot_audio) {
+        return GTT_OK;
+    }
+    if (opts->target_sample_rate <= 0 || opts->target_channels <= 0) {
+        st = gtt_osw_detect_profile(src, opts->replace_min_size, prof, err);
+        if (st != GTT_OK) {
+            return st;
+        }
+        if (!prof->found) {
+            prof->sample_rate = GTT_CONVERT_FALLBACK_RATE;
+            prof->channels = GTT_CONVERT_FALLBACK_CHANNELS;
+            gtt_log(opts->log, opts->log_user, GTT_LOG_INFO,
+                    "no music slot could be parsed; using the %d Hz %d ch "
+                    "fallback",
+                    prof->sample_rate, prof->channels);
+        } else {
+            char label[64];
+            gtt_audio_format_label(prof->sample_rate, prof->channels, label,
+                                   sizeof(label));
+            gtt_log(opts->log, opts->log_user, GTT_LOG_INFO,
+                    "station slots play %s (%u of %u slots agree)", label,
+                    prof->slots_agreeing, prof->slots_parsed);
+        }
+    }
+    cv->target_sample_rate =
+        opts->target_sample_rate > 0 ? opts->target_sample_rate
+                                     : prof->sample_rate;
+    cv->target_channels =
+        opts->target_channels > 0 ? opts->target_channels : prof->channels;
+    return GTT_OK;
 }
 
 /* Collects the replacement tracks in deterministic order. */
@@ -148,25 +200,39 @@ static gtt_status track_range(const gtt_file_item *track,
     return st;
 }
 
-/* Streams one track (minus ID3 tags) to osw_out. */
+/* Streams one track (minus ID3 tags) to osw_out, converted when needed. */
 static gtt_status write_track(const char *tracks_dir,
                               const gtt_file_item *track,
                               const gtt_osw_rebuild_options *opts,
+                              const gtt_convert_options *cv,
                               gtt_stream *osw_out, uint8_t *buf,
-                              uint32_t *out_size, gtt_error *err) {
+                              uint32_t *out_size, int *out_converted,
+                              gtt_error *err) {
     gtt_stream *file = NULL;
     gtt_id3_range range;
     gtt_status st;
 
+    *out_converted = 0;
     st = open_track(tracks_dir, track, &file, err);
     if (st != GTT_OK) {
         return st;
     }
     st = track_range(track, opts, file, &range, err);
     if (st == GTT_OK) {
-        st = gtt_id3_copy_audio(file, osw_out, &range, buf,
-                                opts->buffer_size, err);
-        *out_size = (uint32_t)range.audio_size;
+        if (opts->match_slot_audio) {
+            gtt_convert_report report;
+            st = gtt_convert_stream(file, range.audio_offset,
+                                    range.audio_size, osw_out, cv, &report,
+                                    NULL, NULL, err);
+            if (st == GTT_OK) {
+                *out_size = (uint32_t)report.output_bytes;
+                *out_converted = report.converted;
+            }
+        } else {
+            st = gtt_id3_copy_audio(file, osw_out, &range, buf,
+                                    opts->buffer_size, err);
+            *out_size = (uint32_t)range.audio_size;
+        }
     }
     gtt_stream_close(file);
     return st;
@@ -175,18 +241,41 @@ static gtt_status write_track(const char *tracks_dir,
 static gtt_status track_size_only(const char *tracks_dir,
                                   const gtt_file_item *track,
                                   const gtt_osw_rebuild_options *opts,
-                                  uint32_t *out_size, gtt_error *err) {
+                                  const gtt_convert_options *cv,
+                                  uint32_t *out_size, int *out_converted,
+                                  int *out_approximate, gtt_error *err) {
     gtt_stream *file = NULL;
     gtt_id3_range range;
     gtt_status st;
 
+    *out_converted = 0;
+    *out_approximate = 0;
     st = open_track(tracks_dir, track, &file, err);
     if (st != GTT_OK) {
         return st;
     }
     st = track_range(track, opts, file, &range, err);
     if (st == GTT_OK) {
-        *out_size = (uint32_t)range.audio_size;
+        if (opts->match_slot_audio) {
+            gtt_audio_info info;
+            st = gtt_audio_scan_stream(file, range.audio_offset,
+                                       range.audio_size, &info, err);
+            if (st == GTT_OK) {
+                uint64_t bytes = gtt_convert_estimate_bytes(
+                    &info, range.audio_size, cv);
+                if (bytes > UINT32_MAX) {
+                    st = gtt_error_set(err, GTT_ERR_TOO_LARGE, -1,
+                                       "'%s' converts to more than 4 GiB",
+                                       track->rel_path);
+                } else {
+                    *out_size = (uint32_t)bytes;
+                    *out_converted = !gtt_convert_is_passthrough(&info, cv);
+                    *out_approximate = *out_converted;
+                }
+            }
+        } else {
+            *out_size = (uint32_t)range.audio_size;
+        }
     }
     gtt_stream_close(file);
     return st;
@@ -231,6 +320,8 @@ gtt_status gtt_osw_rebuild(gtt_osw *src, const char *tracks_dir,
     gtt_osw_rebuild_options defaults;
     gtt_file_list tracks;
     track_state state;
+    gtt_convert_options cv;
+    gtt_osw_profile prof;
     uint8_t *buf = NULL;
     uint64_t offset = 0;
     uint32_t replaced = 0;
@@ -259,6 +350,10 @@ gtt_status gtt_osw_rebuild(gtt_osw *src, const char *tracks_dir,
         opts = &defaults;
     }
 
+    st = resolve_target(src, opts, &cv, &prof, err);
+    if (st != GTT_OK) {
+        return st;
+    }
     st = load_tracks(tracks_dir, &tracks, err);
     if (st != GTT_OK) {
         return st;
@@ -286,6 +381,7 @@ gtt_status gtt_osw_rebuild(gtt_osw *src, const char *tracks_dir,
         uint32_t size = 0;
         uint32_t slot_offset;
         size_t name_len;
+        int converted = 0;
         uint8_t rec[GTT_OSW_IDX_RECORD];
 
         if (entry == NULL || entry->name == NULL) {
@@ -320,8 +416,8 @@ gtt_status gtt_osw_rebuild(gtt_osw *src, const char *tracks_dir,
                     break;
                 }
                 slot_offset = (uint32_t)offset;
-                st = write_track(tracks_dir, track, opts, osw_out, buf, &size,
-                                 err);
+                st = write_track(tracks_dir, track, opts, &cv, osw_out, buf,
+                                 &size, &converted, err);
                 if (st != GTT_OK) {
                     break;
                 }
@@ -330,8 +426,8 @@ gtt_status gtt_osw_rebuild(gtt_osw *src, const char *tracks_dir,
                 state.size[index] = size;
                 offset += size;
                 gtt_log(opts->log, opts->log_user, GTT_LOG_INFO,
-                        "slot %s <- %s (%u bytes)", name, track->rel_path,
-                        size);
+                        "slot %s <- %s (%u bytes%s)", name, track->rel_path,
+                        size, converted ? ", converted" : "");
             }
             replaced++;
         } else {
@@ -406,7 +502,7 @@ gtt_status gtt_osw_rebuild(gtt_osw *src, const char *tracks_dir,
     return st;
 }
 
-gtt_status gtt_osw_rebuild_estimate_bytes(const gtt_osw *src,
+gtt_status gtt_osw_rebuild_estimate_bytes(gtt_osw *src,
                                           const char *tracks_dir,
                                           const gtt_osw_rebuild_options *opts,
                                           gtt_osw_rebuild_estimate *out,
@@ -414,9 +510,13 @@ gtt_status gtt_osw_rebuild_estimate_bytes(const gtt_osw *src,
     gtt_osw_rebuild_options defaults;
     gtt_file_list tracks;
     track_state state;
+    gtt_convert_options cv;
+    gtt_osw_profile prof;
     uint64_t osw_bytes = 0;
     uint64_t idx_bytes = GTT_OSW_IDX_HEADER;
     uint32_t replaced = 0;
+    uint32_t converted = 0;
+    int approximate = 0;
     size_t i;
     gtt_status st;
 
@@ -432,6 +532,10 @@ gtt_status gtt_osw_rebuild_estimate_bytes(const gtt_osw *src,
         opts = &defaults;
     }
 
+    st = resolve_target(src, opts, &cv, &prof, err);
+    if (st != GTT_OK) {
+        return st;
+    }
     st = load_tracks(tracks_dir, &tracks, err);
     if (st != GTT_OK) {
         return st;
@@ -453,13 +557,18 @@ gtt_status gtt_osw_rebuild_estimate_bytes(const gtt_osw *src,
         if ((uint64_t)entry->size >= opts->replace_min_size) {
             const size_t index = slot_track(replaced, tracks.count);
             if (!(opts->dedupe_tracks && state.written[index])) {
+                int is_converted = 0;
+                int is_approximate = 0;
                 st = track_size_only(tracks_dir, &tracks.items[index], opts,
-                                     &state.size[index], err);
+                                     &cv, &state.size[index], &is_converted,
+                                     &is_approximate, err);
                 if (st != GTT_OK) {
                     break;
                 }
                 state.written[index] = 1;
                 osw_bytes += state.size[index];
+                converted += is_converted ? 1u : 0u;
+                approximate = approximate || is_approximate;
             }
             replaced++;
         } else {
@@ -477,5 +586,11 @@ gtt_status gtt_osw_rebuild_estimate_bytes(const gtt_osw *src,
     out->replaced = replaced;
     out->entries = (uint32_t)gtt_osw_count(src);
     out->fits_index = osw_bytes <= UINT32_MAX;
+    out->target_sample_rate =
+        opts->match_slot_audio ? cv.target_sample_rate : 0;
+    out->target_channels = opts->match_slot_audio ? cv.target_channels : 0;
+    out->converted = converted;
+    out->approximate = approximate;
+    out->profile_found = prof.found;
     return GTT_OK;
 }

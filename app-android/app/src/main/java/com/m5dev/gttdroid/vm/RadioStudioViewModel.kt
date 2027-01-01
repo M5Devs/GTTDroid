@@ -10,6 +10,7 @@ package com.m5dev.gttdroid.vm
 import android.app.Application
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.system.Os
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.m5dev.gttdroid.R
@@ -96,8 +97,32 @@ data class StudioUi(
     val checking: Boolean = false,
     val pathReport: PathReport? = null,
     val pickerFallback: Boolean = false,
+    /** How the rebuilt slots get their audio format; Auto follows the station. */
+    val audioTarget: AudioTarget = AudioTarget.Auto,
+    /** What the station's own slots play at, read from the archive. */
+    val stationProfile: StationAudioProfile? = null,
+    /** Paths of the tracks the user kept: only these reach the station. */
+    val selected: Set<String> = emptySet(),
 ) {
     val trackBytes: Long get() = tracks.sumOf { it.info.size }
+
+    val selectedRows: List<TrackRow> get() = tracks.filter { it.info.path in selected }
+
+    val selectedBytes: Long get() = selectedRows.sumOf { it.info.size }
+
+    val allSelected: Boolean get() = tracks.isNotEmpty() && selected.size == tracks.size
+
+    /** The first readable track's format: what would play slow today. */
+    val sourceFormat: AudioFormat?
+        get() = tracks
+            .firstOrNull { row -> row.probe?.let { it.hasFrame && it.sampleRate > 0 } == true }
+            ?.probe
+            ?.let { AudioFormat(it.sampleRate, it.channels) }
+
+    /** The sentence above the install button, and what the estimate previews. */
+    val audioMatch: AudioMatch
+        get() = AudioMatch(audioTarget, stationProfile, sourceFormat)
+
     val cleanedCount: Int get() = tracks.count { it.state == TrackState.AUTO_CLEANED }
     val unreadableCount: Int get() = tracks.count { it.state == TrackState.UNREADABLE }
 }
@@ -106,7 +131,12 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
     private val prefs = Prefs(application)
     private val installer = RadioInstaller(application, prefs)
     private val manifestFile = File(application.filesDir, "radio_manifest.txt")
-    private val _ui = MutableStateFlow(StudioUi(stationCode = prefs.studioStation))
+    private val _ui = MutableStateFlow(
+        StudioUi(
+            stationCode = prefs.studioStation,
+            audioTarget = AudioTarget.fromPrefs(prefs.audioTarget),
+        ),
+    )
     val ui: StateFlow<StudioUi> = _ui.asStateFlow()
     private var job: Job? = null
 
@@ -141,6 +171,7 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
         job = viewModelScope.launch {
             installer.cleanStaleTemp()
             refreshAccessNow()
+            refreshProfile()
             val plan = currentSpace(_ui.value)
             _ui.update { it.copy(space = plan) }
         }
@@ -152,11 +183,87 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
     fun selectStation(code: String) {
         if (stationByCode(code) == null) return
         prefs.studioStation = code
-        _ui.update { it.copy(stationCode = code) }
+        _ui.update { it.copy(stationCode = code, stationProfile = null) }
+        job = viewModelScope.launch {
+            refreshProfile()
+            val plan = currentSpace(_ui.value)
+            _ui.update { it.copy(space = plan) }
+        }
+    }
+
+    /**
+     * Picks the audio format the rebuilt slots will play at. [AudioTarget.Auto]
+     * follows the station, which is the only setting that cannot go wrong.
+     */
+    fun setAudioTarget(target: AudioTarget) {
+        if (target == _ui.value.audioTarget) return
+        prefs.audioTarget = AudioTarget.toPrefs(target)
+        _ui.update { it.copy(audioTarget = target) }
+        job = viewModelScope.launch {
+            if (target == AudioTarget.Auto) refreshProfile()
+            val plan = currentSpace(_ui.value)
+            _ui.update { it.copy(space = plan) }
+        }
+    }
+
+    fun toggleTrack(path: String) {
+        val state = _ui.value
+        val next = if (path in state.selected) state.selected - path else state.selected + path
+        _ui.update { it.copy(selected = next) }
+        refreshSpace()
+    }
+
+    fun selectAllTracks() {
+        _ui.update { it.copy(selected = it.tracks.map { row -> row.info.path }.toSet()) }
+        refreshSpace()
+    }
+
+    fun selectNoneTracks() {
+        _ui.update { it.copy(selected = emptySet()) }
+        refreshSpace()
+    }
+
+    private fun refreshSpace() {
         job = viewModelScope.launch {
             val plan = currentSpace(_ui.value)
             _ui.update { it.copy(space = plan) }
         }
+    }
+
+    /**
+     * The directory handed to gtt-core: the folder itself when everything is
+     * kept, otherwise a staging folder of links to the chosen files. Links
+     * cost no space, which matters on a 32 GB phone, and gtt-core follows them.
+     */
+    private suspend fun tracksDirFor(state: StudioUi): String? = withContext(Dispatchers.IO) {
+        if (state.selected.isEmpty()) return@withContext null
+        if (state.allSelected) return@withContext state.sourcePath
+        val staging = File(getApplication<Application>().cacheDir, "selection/${state.stationCode}")
+        staging.deleteRecursively()
+        if (!staging.mkdirs()) return@withContext null
+        val seen = mutableMapOf<String, Int>()
+        state.selectedRows.forEach { row ->
+            val base = row.info.name
+            val index = (seen[base] ?: 0) + 1
+            seen[base] = index
+            val name = if (index == 1) base else "${index}_$base"
+            val target = File(staging, name)
+            val ok = runCatching { Os.symlink(row.info.path, target.absolutePath) }.isSuccess ||
+                runCatching { Os.link(row.info.path, target.absolutePath) }.isSuccess ||
+                runCatching { File(row.info.path).copyTo(target, overwrite = true) }.isSuccess
+            if (!ok) return@withContext null
+        }
+        staging.absolutePath
+    }
+
+    /** Reads the slot format out of the station; silent when unavailable. */
+    private suspend fun refreshProfile() {
+        val state = _ui.value
+        val profile = installer.stationProfile(
+            state.stationCode,
+            prefs.obbUri?.let { Uri.parse(it) },
+        )
+        _ui.update { it.copy(stationProfile = profile) }
     }
 
     fun clearSuccess() {
@@ -191,16 +298,18 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
     private suspend fun currentSpace(state: StudioUi): SpacePlan {
         val target = installer.streamsDir() ?: getApplication<Application>().cacheDir
         val free = Storage.freeBytes(target.absolutePath)
-        val estimate = if (state.sourcePath.isBlank()) {
+        val tracksDir = tracksDirFor(state)
+        val estimate = if (tracksDir == null) {
             null
         } else {
             installer.estimate(
                 state.stationCode,
-                state.sourcePath,
+                tracksDir,
                 prefs.obbUri?.let { Uri.parse(it) },
+                state.audioTarget,
             )
         }
-        val needed = estimate?.totalBytes ?: state.trackBytes
+        val needed = estimate?.totalBytes ?: state.selectedBytes
         val backup = installer.backupBytes(state.stationCode)
         return spacePlan(needed, free, backup)
     }
@@ -314,6 +423,7 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
                     it.copy(
                         busy = false,
                         tracks = rows,
+                        selected = rows.map { row -> row.info.path }.toSet(),
                         warnings = parsed.warnings,
                         space = plan,
                     )
@@ -343,6 +453,13 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
             val state = _ui.value
             if (state.sourcePath.isBlank() || state.tracks.isEmpty()) {
                 _ui.update { it.copy(error = "Pick a folder with audio files first") }
+                return@launch
+            }
+            val tracksDir = tracksDirFor(state)
+            if (tracksDir == null) {
+                _ui.update {
+                    it.copy(busy = false, error = "Select at least one track to install")
+                }
                 return@launch
             }
             val station = stationOrDefault(state.stationCode)
@@ -402,9 +519,10 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
             try {
                 val result = installer.apply(
                     code = station.code,
-                    tracksDir = state.sourcePath,
+                    tracksDir = tracksDir,
                     obbUri = prefs.obbUri?.let { Uri.parse(it) },
                     mode = mode,
+                    target = state.audioTarget,
                     onStage = { stage -> _ui.update { it.copy(stage = stage) } },
                     onProgress = { done, total ->
                         _ui.update { it.copy(progress = progressFraction(done, total)) }

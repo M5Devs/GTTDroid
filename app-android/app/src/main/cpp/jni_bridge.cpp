@@ -156,6 +156,34 @@ jlongArray NewLongs(JNIEnv *env, const std::vector<jlong> &values) {
 }
 
 std::string Number(std::int64_t value) { return std::to_string(value); }
+/* found=|rate=|channels=|bitrate=|slots=|parsed=|agree=|name= */
+std::string ProfileLine(const gtt_osw_profile &profile) {
+  std::string out = "found=";
+  out += profile.found != 0 ? "1" : "0";
+  out += "|rate=" + Number(profile.sample_rate);
+  out += "|channels=" + Number(profile.channels);
+  out += "|bitrate=" + Number(profile.bitrate_kbps);
+  out += "|slots=" + Number(static_cast<std::int64_t>(profile.slots_seen));
+  out += "|parsed=" + Number(static_cast<std::int64_t>(profile.slots_parsed));
+  out += "|agree=" +
+         Number(static_cast<std::int64_t>(profile.slots_agreeing));
+  out += "|name=" + std::string(profile.slot_name != nullptr ? profile.slot_name
+                                                            : "");
+  return out;
+}
+
+void ApplyTarget(gtt_osw_rebuild_options *options, jint target_rate,
+                 jint target_channels) {
+  if (target_rate > 0) {
+    options->target_sample_rate = target_rate;
+  }
+  if (target_channels > 0) {
+    options->target_channels = target_channels;
+  }
+}
+
+/* Shared body of oswRebuild and oswRebuildFromObb. */
+
 
 struct LogCapture {
   std::vector<std::string> lines;
@@ -546,76 +574,6 @@ Java_com_m5dev_gttdroid_native_GttNative_oswPackDir(
   return NewStringArray(env, out);
 }
 
-extern "C" JNIEXPORT jobjectArray JNICALL
-Java_com_m5dev_gttdroid_native_GttNative_oswRebuild(
-    JNIEnv *env, jobject, jint src_fd, jint src_idx_fd, jstring tracks_dir,
-    jint osw_fd, jint idx_fd, jlong min_size, jboolean strip_id3,
-    jlong op_handle, jobject listener) {
-  Op *op = OpOf(op_handle);
-  std::atomic<bool> *cancel = op ? &op->cancel : nullptr;
-  JniProgress progress(env, listener);
-  OsuPair pair;
-  if (!OpenOsu(env, src_fd, src_idx_fd, cancel, &pair)) {
-    return nullptr;
-  }
-
-  gtt_error err{};
-  gtt_stream *osw_stream = FdStreamOpen(osw_fd, true, cancel, &progress, &err);
-  if (osw_stream == nullptr) {
-    CloseOsu(&pair);
-    ThrowGtt(env, err);
-    return nullptr;
-  }
-  gtt_stream *idx_stream = FdStreamOpen(idx_fd, true, cancel, nullptr, &err);
-  if (idx_stream == nullptr) {
-    gtt_stream_close(osw_stream);
-    CloseOsu(&pair);
-    ThrowGtt(env, err);
-    return nullptr;
-  }
-
-  int64_t total = 0;
-  for (size_t i = 0; i < gtt_osw_count(pair.handle); ++i) {
-    const gtt_osw_entry *entry = gtt_osw_entry_at(pair.handle, i);
-    if (entry != nullptr) {
-      total += static_cast<int64_t>(entry->size);
-    }
-  }
-  FdStreamSetProgressTotal(osw_stream, total);
-
-  LogCapture capture;
-  gtt_osw_rebuild_options options;
-  gtt_osw_rebuild_options_init(&options);
-  options.replace_min_size = static_cast<uint64_t>(min_size);
-  options.strip_id3 = strip_id3 ? 1 : 0;
-  options.log = &CaptureLog;
-  options.log_user = &capture;
-
-  uint32_t replaced = 0;
-  const gtt_status status =
-      gtt_osw_rebuild(pair.handle, ToStd(env, tracks_dir).c_str(), osw_stream,
-                      idx_stream, &options, &replaced, &err);
-  int64_t bytes = 0;
-  gtt_stream_size(osw_stream, &bytes);
-  const size_t entries = gtt_osw_count(pair.handle);
-  gtt_stream_close(idx_stream);
-  gtt_stream_close(osw_stream);
-  CloseOsu(&pair);
-  if (status != GTT_OK) {
-    ThrowGtt(env, err);
-    return nullptr;
-  }
-
-  std::vector<std::string> out;
-  out.push_back("replaced=" + Number(static_cast<std::int64_t>(replaced)));
-  out.push_back("entries=" + Number(static_cast<std::int64_t>(entries)));
-  out.push_back("bytes=" + Number(bytes));
-  for (const std::string &warning : capture.lines) {
-    out.push_back("warning=" + warning);
-  }
-  return NewStringArray(env, out);
-}
-
 namespace {
 
 /* OBB entry -> read-only window -> station handle. Nothing is extracted. */
@@ -692,14 +650,19 @@ std::string EstimateLine(const gtt_osw_rebuild_estimate &estimate) {
          "|idx=" + Number(static_cast<std::int64_t>(estimate.idx_bytes)) +
          "|replaced=" + Number(static_cast<std::int64_t>(estimate.replaced)) +
          "|entries=" + Number(static_cast<std::int64_t>(estimate.entries)) +
-         "|fits=" + (estimate.fits_index != 0 ? "1" : "0");
+         "|fits=" + (estimate.fits_index != 0 ? "1" : "0") +
+         "|rate=" + Number(estimate.target_sample_rate) +
+         "|channels=" + Number(estimate.target_channels) +
+         "|converted=" + Number(static_cast<std::int64_t>(estimate.converted)) +
+         "|approximate=" + (estimate.approximate != 0 ? "1" : "0") +
+         "|profile=" + (estimate.profile_found != 0 ? "1" : "0");
 }
 
-/* Shared body of oswRebuild and oswRebuildFromObb. */
 std::vector<std::string> RebuildTo(JNIEnv *env, gtt_osw *osw,
                                    const std::string &tracks_dir, jint osw_fd,
                                    jint idx_fd, jlong min_size,
-                                   jboolean strip_id3,
+                                   jboolean strip_id3, jint target_rate,
+                                   jint target_channels,
                                    std::atomic<bool> *cancel,
                                    JniProgress *progress, bool *failed) {
   gtt_error err{};
@@ -732,6 +695,7 @@ std::vector<std::string> RebuildTo(JNIEnv *env, gtt_osw *osw,
     options.replace_min_size = static_cast<std::uint64_t>(min_size);
   }
   options.strip_id3 = strip_id3 ? 1 : 0;
+  ApplyTarget(&options, target_rate, target_channels);
   options.log = &CaptureLog;
   options.log_user = &capture;
 
@@ -761,6 +725,78 @@ std::vector<std::string> RebuildTo(JNIEnv *env, gtt_osw *osw,
 }
 
 }  // namespace
+
+extern "C" JNIEXPORT jobjectArray JNICALL
+Java_com_m5dev_gttdroid_native_GttNative_oswRebuild(
+    JNIEnv *env, jobject, jint src_fd, jint src_idx_fd, jstring tracks_dir,
+    jint osw_fd, jint idx_fd, jlong min_size, jboolean strip_id3,
+    jint target_rate, jint target_channels, jlong op_handle, jobject listener) {
+  Op *op = OpOf(op_handle);
+  std::atomic<bool> *cancel = op ? &op->cancel : nullptr;
+  JniProgress progress(env, listener);
+  OsuPair pair;
+  if (!OpenOsu(env, src_fd, src_idx_fd, cancel, &pair)) {
+    return nullptr;
+  }
+
+  gtt_error err{};
+  gtt_stream *osw_stream = FdStreamOpen(osw_fd, true, cancel, &progress, &err);
+  if (osw_stream == nullptr) {
+    CloseOsu(&pair);
+    ThrowGtt(env, err);
+    return nullptr;
+  }
+  gtt_stream *idx_stream = FdStreamOpen(idx_fd, true, cancel, nullptr, &err);
+  if (idx_stream == nullptr) {
+    gtt_stream_close(osw_stream);
+    CloseOsu(&pair);
+    ThrowGtt(env, err);
+    return nullptr;
+  }
+
+  int64_t total = 0;
+  for (size_t i = 0; i < gtt_osw_count(pair.handle); ++i) {
+    const gtt_osw_entry *entry = gtt_osw_entry_at(pair.handle, i);
+    if (entry != nullptr) {
+      total += static_cast<int64_t>(entry->size);
+    }
+  }
+  FdStreamSetProgressTotal(osw_stream, total);
+
+  LogCapture capture;
+  gtt_osw_rebuild_options options;
+  gtt_osw_rebuild_options_init(&options);
+  options.replace_min_size = static_cast<uint64_t>(min_size);
+  options.strip_id3 = strip_id3 ? 1 : 0;
+  ApplyTarget(&options, target_rate, target_channels);
+  options.log = &CaptureLog;
+  options.log_user = &capture;
+
+  uint32_t replaced = 0;
+  const gtt_status status =
+      gtt_osw_rebuild(pair.handle, ToStd(env, tracks_dir).c_str(), osw_stream,
+                      idx_stream, &options, &replaced, &err);
+  int64_t bytes = 0;
+  gtt_stream_size(osw_stream, &bytes);
+  const size_t entries = gtt_osw_count(pair.handle);
+  gtt_stream_close(idx_stream);
+  gtt_stream_close(osw_stream);
+  CloseOsu(&pair);
+  if (status != GTT_OK) {
+    ThrowGtt(env, err);
+    return nullptr;
+  }
+
+  std::vector<std::string> out;
+  out.push_back("replaced=" + Number(static_cast<std::int64_t>(replaced)));
+  out.push_back("entries=" + Number(static_cast<std::int64_t>(entries)));
+  out.push_back("bytes=" + Number(bytes));
+  for (const std::string &warning : capture.lines) {
+    out.push_back("warning=" + warning);
+  }
+  return NewStringArray(env, out);
+}
+
 
 extern "C" JNIEXPORT jobjectArray JNICALL
 Java_com_m5dev_gttdroid_native_GttNative_zipFindStation(JNIEnv *env, jobject,
@@ -813,7 +849,7 @@ extern "C" JNIEXPORT jobjectArray JNICALL
 Java_com_m5dev_gttdroid_native_GttNative_oswRebuildFromObb(
     JNIEnv *env, jobject, jint obb_fd, jstring entry_name, jstring tracks_dir,
     jint osw_fd, jint idx_fd, jlong min_size, jboolean strip_id3,
-    jlong op_handle, jobject listener) {
+    jint target_rate, jint target_channels, jlong op_handle, jobject listener) {
   Op *op = OpOf(op_handle);
   std::atomic<bool> *cancel = op ? &op->cancel : nullptr;
   JniProgress progress(env, listener);
@@ -824,7 +860,8 @@ Java_com_m5dev_gttdroid_native_GttNative_oswRebuildFromObb(
   bool failed = true;
   std::vector<std::string> out =
       RebuildTo(env, station.osw, ToStd(env, tracks_dir), osw_fd, idx_fd,
-                min_size, strip_id3, cancel, &progress, &failed);
+                min_size, strip_id3, target_rate, target_channels, cancel,
+                &progress, &failed);
   CloseObbStation(&station);
   if (failed) {
     return nullptr;
@@ -833,11 +870,9 @@ Java_com_m5dev_gttdroid_native_GttNative_oswRebuildFromObb(
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_m5dev_gttdroid_native_GttNative_oswEstimate(JNIEnv *env, jobject,
-                                                   jint fd, jint idx_fd,
-                                                   jstring tracks_dir,
-                                                   jlong min_size,
-                                                   jlong op_handle) {
+Java_com_m5dev_gttdroid_native_GttNative_oswEstimate(
+    JNIEnv *env, jobject, jint fd, jint idx_fd, jstring tracks_dir,
+    jlong min_size, jint target_rate, jint target_channels, jlong op_handle) {
   Op *op = OpOf(op_handle);
   OsuPair pair;
   if (!OpenOsu(env, fd, idx_fd, op ? &op->cancel : nullptr, &pair)) {
@@ -848,6 +883,7 @@ Java_com_m5dev_gttdroid_native_GttNative_oswEstimate(JNIEnv *env, jobject,
   if (min_size > 0) {
     options.replace_min_size = static_cast<std::uint64_t>(min_size);
   }
+  ApplyTarget(&options, target_rate, target_channels);
   gtt_osw_rebuild_estimate estimate{};
   gtt_error err{};
   const gtt_status status = gtt_osw_rebuild_estimate_bytes(
@@ -863,7 +899,7 @@ Java_com_m5dev_gttdroid_native_GttNative_oswEstimate(JNIEnv *env, jobject,
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_m5dev_gttdroid_native_GttNative_oswEstimateFromObb(
     JNIEnv *env, jobject, jint obb_fd, jstring entry_name, jstring tracks_dir,
-    jlong min_size, jlong op_handle) {
+    jlong min_size, jint target_rate, jint target_channels, jlong op_handle) {
   Op *op = OpOf(op_handle);
   ObbStation station;
   if (!OpenObbStation(env, obb_fd, ToStd(env, entry_name),
@@ -875,6 +911,7 @@ Java_com_m5dev_gttdroid_native_GttNative_oswEstimateFromObb(
   if (min_size > 0) {
     options.replace_min_size = static_cast<std::uint64_t>(min_size);
   }
+  ApplyTarget(&options, target_rate, target_channels);
   gtt_osw_rebuild_estimate estimate{};
   gtt_error err{};
   const gtt_status status = gtt_osw_rebuild_estimate_bytes(
@@ -885,6 +922,52 @@ Java_com_m5dev_gttdroid_native_GttNative_oswEstimateFromObb(
     return nullptr;
   }
   return env->NewStringUTF(EstimateLine(estimate).c_str());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_m5dev_gttdroid_native_GttNative_oswProfile(
+                                JNIEnv *env, jobject, jint fd, jint idx_fd,
+                                jlong min_size, jlong op_handle) {
+  Op *op = OpOf(op_handle);
+  OsuPair pair;
+  if (!OpenOsu(env, fd, idx_fd, op ? &op->cancel : nullptr, &pair)) {
+    return nullptr;
+  }
+  gtt_osw_profile profile;
+  gtt_error err{};
+  const gtt_status status = gtt_osw_detect_profile(
+      pair.handle, static_cast<std::uint64_t>(min_size > 0 ? min_size : 0),
+      &profile, &err);
+  CloseOsu(&pair);
+  if (status != GTT_OK) {
+    ThrowGtt(env, err);
+    return nullptr;
+  }
+  return env->NewStringUTF(ProfileLine(profile).c_str());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_m5dev_gttdroid_native_GttNative_oswProfileFromObb(
+                                       JNIEnv *env, jobject, jint obb_fd,
+                                       jstring entry_name, jlong min_size,
+                                       jlong op_handle) {
+  Op *op = OpOf(op_handle);
+  ObbStation station;
+  if (!OpenObbStation(env, obb_fd, ToStd(env, entry_name),
+                      op ? &op->cancel : nullptr, &station)) {
+    return nullptr;
+  }
+  gtt_osw_profile profile;
+  gtt_error err{};
+  const gtt_status status = gtt_osw_detect_profile(
+      station.osw, static_cast<std::uint64_t>(min_size > 0 ? min_size : 0),
+      &profile, &err);
+  CloseObbStation(&station);
+  if (status != GTT_OK) {
+    ThrowGtt(env, err);
+    return nullptr;
+  }
+  return env->NewStringUTF(ProfileLine(profile).c_str());
 }
 
 extern "C" JNIEXPORT jlongArray JNICALL

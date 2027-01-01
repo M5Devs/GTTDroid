@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -230,12 +231,33 @@ fun RadioStudioScreen(vm: RadioStudioViewModel = viewModel()) {
                         StatusPill(
                             text = pluralStringResource(
                                 R.plurals.tracks_count,
-                                ui.tracks.size,
-                                ui.tracks.size,
+                                ui.selectedRows.size,
+                                ui.selectedRows.size,
                             ),
-                            positive = true,
+                            positive = ui.selectedRows.isNotEmpty(),
                         )
-                        StatusPill(text = ltr(formatBytes(ui.trackBytes)), positive = true)
+                        StatusPill(
+                            text = ltr(formatBytes(ui.selectedBytes)),
+                            positive = ui.selectedRows.isNotEmpty(),
+                        )
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        LinkButton(
+                            text = stringResource(R.string.tracks_select_all),
+                            onClick = vm::selectAllTracks,
+                        )
+                        LinkButton(
+                            text = stringResource(R.string.tracks_select_none),
+                            onClick = vm::selectNoneTracks,
+                        )
+                        Text(
+                            text = stringResource(R.string.tracks_select_note),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                     if (ui.cleanedCount > 0) {
                         Text(
@@ -254,7 +276,14 @@ fun RadioStudioScreen(vm: RadioStudioViewModel = viewModel()) {
         }
 
         if (ui.tracks.isNotEmpty()) {
-            items(ui.tracks, key = { it.info.path }) { row -> TrackItem(row) }
+            items(ui.tracks, key = { it.info.path }) { row ->
+                TrackItem(
+                    row = row,
+                    selected = row.info.path in ui.selected,
+                    enabled = !ui.busy,
+                    onToggle = { vm.toggleTrack(row.info.path) },
+                )
+            }
         } else if (!ui.busy && ui.sourcePath.isNotBlank()) {
             item { Banner(stringResource(R.string.studio_no_tracks), warning = true) }
         }
@@ -332,7 +361,7 @@ fun RadioStudioScreen(vm: RadioStudioViewModel = viewModel()) {
                         (ui.space?.ok != false) && (ui.mode != null || ui.access == null),
                 )
                 if (ui.busy) {
-                    stageLabel(ui.stage)?.let { label ->
+                    stageLabel(ui.stage, ui.audioMatch.needsConversion)?.let { label ->
                         ProgressPanel(progress = ui.progress, label = label)
                     }
                     SecondaryButton(
@@ -392,6 +421,17 @@ fun RadioStudioScreen(vm: RadioStudioViewModel = viewModel()) {
         ui.error?.let { message ->
             item { Banner(message, error = true) }
         }
+        /* Audio format: the reason a track used to play slow. */
+        item {
+            SectionCard(title = stringResource(R.string.studio_audio_title)) {
+                AudioFormatBlock(
+                    match = ui.audioMatch,
+                    busy = ui.busy,
+                    onPick = vm::setAudioTarget,
+                )
+            }
+        }
+
         ui.message?.let { message ->
             if (ui.error == null) item { Banner(message) }
         }
@@ -516,12 +556,100 @@ private fun SuccessCard(
 }
 
 @Composable
-private fun stageLabel(stage: RadioInstaller.Stage?): String? = when (stage) {
-    RadioInstaller.Stage.EXTRACTING -> stringResource(R.string.stage_extracting)
-    RadioInstaller.Stage.CLEANING -> stringResource(R.string.stage_cleaning)
-    RadioInstaller.Stage.INSTALLING -> stringResource(R.string.stage_installing)
-    null -> null
+@Composable
+private fun stageLabel(stage: RadioInstaller.Stage?, converting: Boolean = false): String? =
+    when (stage) {
+        RadioInstaller.Stage.EXTRACTING -> stringResource(R.string.stage_extracting)
+        RadioInstaller.Stage.CLEANING -> if (converting) {
+            stringResource(R.string.stage_converting)
+        } else {
+            stringResource(R.string.stage_cleaning)
+        }
+        RadioInstaller.Stage.INSTALLING -> stringResource(R.string.stage_installing)
+        null -> null
+    }
+
+/**
+ * "44.1 kHz Stereo to 32 kHz Mono, converted automatically", plus the manual
+ * override for a station whose slots cannot be read.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AudioFormatBlock(
+    match: AudioMatch,
+    busy: Boolean,
+    onPick: (AudioTarget) -> Unit,
+) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    val source = match.source
+    val target = match.targetFormat
+    Text(
+        text = if (source == null) {
+            stringResource(R.string.audio_unknown)
+        } else {
+            stringResource(R.string.audio_match_line, source.label, target.label)
+        },
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurface
+    )
+    Text(
+        text = when {
+            match.guessed -> stringResource(R.string.audio_guessed, target.label)
+            match.needsConversion -> stringResource(R.string.audio_convert_note)
+            else -> stringResource(R.string.audio_ok_note)
+        },
+        style = MaterialTheme.typography.labelSmall,
+        color = if (match.guessed) {
+            MaterialTheme.colorScheme.error
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        }
+    )
+    match.station?.takeIf { it.found }?.let { station ->
+        Text(
+            text = stringResource(
+                R.string.audio_station_slots,
+                station.slotsAgreeing,
+                station.slotsParsed,
+            ),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+    LinkButton(
+        text = if (open) "\u2212 " + stringResource(R.string.audio_change)
+        else "+ " + stringResource(R.string.audio_change),
+        onClick = { open = !open }
+    )
+    if (open) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            AudioTarget.CHOICES.forEach { choice ->
+                FilterChip(
+                    selected = choice == match.target,
+                    onClick = { onPick(choice) },
+                    enabled = !busy,
+                    label = {
+                        Text(
+                            when (choice) {
+                                is AudioTarget.Auto -> stringResource(R.string.audio_target_auto)
+                                is AudioTarget.Fixed -> formatLabel(choice.format)
+                            }
+                        )
+                    },
+                )
+            }
+        }
+    }
 }
+
+@Composable
+private fun formatLabel(format: AudioFormat): String = stringResource(
+    if (format.channels > 1) R.string.audio_format_stereo else R.string.audio_format_mono,
+    AudioFormat.rateLabel(format.sampleRateHz),
+)
 
 @Composable
 private fun pathStatusText(status: PathStatus, audioFiles: Int): String = when (status) {
@@ -534,13 +662,25 @@ private fun pathStatusText(status: PathStatus, audioFiles: Int): String = when (
 }
 
 @Composable
-private fun TrackItem(row: TrackRow) {
+private fun TrackItem(
+    row: TrackRow,
+    selected: Boolean,
+    enabled: Boolean,
+    onToggle: () -> Unit,
+) {
     SectionCard {
-        LtrText(
-            text = row.info.name,
-            style = MaterialTheme.typography.titleMedium,
-            maxLines = 1,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(
+                checked = selected,
+                onCheckedChange = { onToggle() },
+                enabled = enabled,
+            )
+            LtrText(
+                text = row.info.name,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+            )
+        }
         Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,

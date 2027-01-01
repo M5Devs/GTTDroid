@@ -7,6 +7,7 @@
 
 #include "gtt_audio.h"
 
+#include <stdio.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -115,11 +116,15 @@ static void probe_mp3(const uint8_t *p, size_t len, gtt_audio_info *out) {
     {
         const uint8_t *f = p + offset + frame;
         unsigned version = (f[1] >> 3) & 0x3u;
+        unsigned layer_bits = (f[1] >> 1) & 0x3u;
         unsigned bitrate_idx = (f[2] >> 4) & 0xFu;
         unsigned rate_idx = (f[2] >> 2) & 0x3u;
         unsigned channel_mode = (f[3] >> 6) & 0x3u;
 
         out->channels = channel_mode == 3 ? 1 : 2;
+        out->mpeg_version = version == 3 ? 1 : (version == 2 ? 2 : 25);
+        /* header bits: 3 -> Layer I, 2 -> Layer II, 1 -> Layer III */
+        out->layer = (int)(4u - layer_bits);
         if (version == 3) {
             out->sample_rate = k_mp3_rate_mpeg1[rate_idx];
             out->bitrate_kbps = k_mp3_bitrate_mpeg1_l3[bitrate_idx];
@@ -171,6 +176,93 @@ static void probe_wav(const uint8_t *p, size_t len, gtt_audio_info *out) {
         }
         pos += 8u + (size_t)chunk_size + (chunk_size & 1u);
     }
+}
+
+static gtt_status scan_error(gtt_error *err, const char *what) {
+    return gtt_error_set(err, GTT_ERR_IO, -1, "cannot read %s", what);
+}
+
+gtt_status gtt_audio_scan_stream(gtt_stream *stream, uint64_t offset,
+                                 uint64_t size, gtt_audio_info *out,
+                                 gtt_error *err) {
+    enum { k_probe = 64u * 1024u };
+    uint8_t buf[k_probe];
+    int64_t saved = 0;
+    size_t want;
+    size_t got = 0;
+    gtt_status st;
+
+    if (out == NULL) {
+        return gtt_error_set(err, GTT_ERR_INVALID_ARGUMENT, -1,
+                             "gtt_audio_scan_stream: out is NULL");
+    }
+    memset(out, 0, sizeof(*out));
+    if (stream == NULL || size == 0) {
+        return gtt_error_set(err, GTT_ERR_INVALID_ARGUMENT, -1,
+                             "gtt_audio_scan_stream: empty range");
+    }
+    st = gtt_stream_tell(stream, &saved);
+    if (st != GTT_OK) {
+        return st;
+    }
+    want = size < sizeof(buf) ? (size_t)size : sizeof(buf);
+    st = gtt_stream_seek(stream, (int64_t)offset, GTT_SEEK_SET);
+    if (st == GTT_OK) {
+        st = gtt_stream_read(stream, buf, want, &got);
+    }
+    {
+        gtt_status back = gtt_stream_seek(stream, saved, GTT_SEEK_SET);
+        if (st == GTT_OK) {
+            st = back;
+        }
+    }
+    if (st != GTT_OK) {
+        return scan_error(err, "the audio range");
+    }
+    gtt_audio_probe(buf, got, NULL, out);
+    return GTT_OK;
+}
+
+int gtt_audio_matches(const gtt_audio_info *info, int sample_rate,
+                      int channels) {
+    if (info == NULL || sample_rate <= 0 || channels <= 0) {
+        return 0;
+    }
+    if (!info->has_frame || info->sample_rate <= 0 || info->channels <= 0) {
+        return 0;
+    }
+    return info->sample_rate == sample_rate && info->channels == channels;
+}
+
+void gtt_audio_rate_label(int sample_rate, char *buf, size_t len) {
+    if (buf == NULL || len == 0) {
+        return;
+    }
+    if (sample_rate <= 0) {
+        snprintf(buf, len, "?");
+    } else if (sample_rate % 1000 == 0) {
+        snprintf(buf, len, "%d", sample_rate / 1000);
+    } else if (sample_rate % 100 == 0) {
+        snprintf(buf, len, "%d.%d", sample_rate / 1000,
+                 (sample_rate % 1000) / 100);
+    } else {
+        int hundredths = ((sample_rate % 1000) * 100 + 500) / 1000;
+        if (hundredths > 99) {
+            hundredths = 99;
+        }
+        snprintf(buf, len, "%d.%02d", sample_rate / 1000, hundredths);
+    }
+}
+
+void gtt_audio_format_label(int sample_rate, int channels, char *buf,
+                            size_t len) {
+    char rate[16];
+    if (buf == NULL || len == 0) {
+        return;
+    }
+    gtt_audio_rate_label(sample_rate, rate, sizeof(rate));
+    snprintf(buf, len, "%s kHz %s", rate,
+             channels == 1 ? "mono" : (channels == 2 ? "stereo" : "? ch"));
 }
 
 void gtt_audio_probe(const void *data, size_t len, const char *name,

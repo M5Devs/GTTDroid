@@ -345,6 +345,46 @@ const gtt_osw_entry *gtt_osw_find(const gtt_osw *osw, const char *name) {
     return NULL;
 }
 
+gtt_status gtt_osw_read_entry(gtt_osw *osw, const gtt_osw_entry *entry,
+                              uint64_t offset, void *buf, size_t len,
+                              size_t *out_read, gtt_error *err) {
+    uint64_t skip;
+    int64_t saved = 0;
+    gtt_status st;
+
+    if (out_read != NULL) {
+        *out_read = 0;
+    }
+    if (osw == NULL || entry == NULL || buf == NULL || len == 0) {
+        return gtt_error_set(err, GTT_ERR_INVALID_ARGUMENT, -1,
+                             "invalid read arguments");
+    }
+    if (offset >= entry->size) {
+        return GTT_OK; /* nothing there: an empty read */
+    }
+    skip = entry->size - offset < len ? entry->size - offset : len;
+    st = gtt_stream_tell(osw->osw, &saved);
+    if (st != GTT_OK) {
+        return st;
+    }
+    st = gtt_stream_seek(osw->osw, (int64_t)(entry->offset + offset),
+                         GTT_SEEK_SET);
+    if (st == GTT_OK) {
+        st = gtt_stream_read(osw->osw, buf, (size_t)skip, out_read);
+    }
+    {
+        gtt_status back = gtt_stream_seek(osw->osw, saved, GTT_SEEK_SET);
+        if (st == GTT_OK) {
+            st = back;
+        }
+    }
+    if (st != GTT_OK) {
+        return gtt_error_set(err, st, (int64_t)(entry->offset + offset),
+                             "cannot read '%s'", entry->name);
+    }
+    return GTT_OK;
+}
+
 gtt_status gtt_osw_extract(gtt_osw *osw, const gtt_osw_entry *entry,
                            gtt_stream *out, gtt_error *err) {
     uint8_t *buf;

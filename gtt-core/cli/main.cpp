@@ -43,9 +43,15 @@ void print_usage() {
         "  gtt-cli osw list <archive.osw> [archive.osw.idx]\n"
         "  gtt-cli osw pack [--all] [--no-mp3] [--no-wav] [--no-strip-id3] "
         "<src-dir> <out.osw>\n"
+        "  gtt-cli osw profile [--min-size N] "
+        "<archive.osw> <archive.osw.idx|- for none>\n"
+        "  gtt-cli osw convert [--rate N] [--channels N] [--bitrate N] "
+        "<in.mp3> <out.mp3>\n"
         "  gtt-cli osw apply [--min-size N] [--no-strip-id3] [--no-dedupe] "
+        "[--auto|--rate N] [--channels N] [--bitrate N] [--no-match] "
         "<original.osw> <original.osw.idx> <tracks-dir> <out.osw>\n"
-        "  gtt-cli osw estimate [--min-size N] "
+        "  gtt-cli osw estimate [--min-size N] [--auto|--rate N] "
+        "[--channels N] [--no-match] "
         "<original.osw> <original.osw.idx> <tracks-dir>\n"
         "  gtt-cli osw unpack [--force] <archive.osw> <archive.osw.idx> "
         "<out-dir>\n"
@@ -377,10 +383,154 @@ int cmd_osw_pack(int argc, char **argv) {
     return kExitOk;
 }
 
+/* Shared --auto / --rate / --channels / --bitrate / --no-match parsing. */
+bool parse_format_option(const std::string &arg, int argc, char **argv, int &i,
+                         gtt_osw_rebuild_options &opts) {
+    if (arg == "--auto") {
+        opts.target_sample_rate = 0;
+        opts.target_channels = 0;
+        opts.match_slot_audio = 1;
+    } else if (arg == "--no-match") {
+        opts.match_slot_audio = 0;
+    } else if (arg == "--rate" && i + 1 < argc) {
+        opts.target_sample_rate = std::atoi(argv[++i]);
+    } else if (arg == "--channels" && i + 1 < argc) {
+        opts.target_channels = std::atoi(argv[++i]);
+    } else if (arg == "--bitrate" && i + 1 < argc) {
+        opts.bitrate_kbps = std::atoi(argv[++i]);
+    } else {
+        return false;
+    }
+    return true;
+}
+
+int cmd_osw_profile(int argc, char **argv) {
+    uint64_t min_size = 0;
+    int i = 0;
+    for (; i < argc; ++i) {
+        std::string arg = argv[i];
+        if (arg == "--min-size" && i + 1 < argc) {
+            min_size = std::strtoull(argv[++i], nullptr, 10);
+        } else if (!arg.empty() && arg[0] == '-') {
+            std::fprintf(stderr, "error: unknown option %s\n", arg.c_str());
+            return kExitUsage;
+        } else {
+            break;
+        }
+    }
+    if (argc - i != 2) {
+        std::fprintf(stderr,
+                     "error: osw profile needs <archive.osw> "
+                     "<archive.osw.idx|- for none>\n");
+        return kExitUsage;
+    }
+    gtt_stream *osw_stream = nullptr;
+    gtt_stream *idx_stream = nullptr;
+    gtt_osw *osw = nullptr;
+    gtt_error err{};
+    int rc = cmd_osw_open(argv[i], no_idx(argv[i + 1]), &osw, &osw_stream,
+                          &idx_stream, &err);
+    if (rc != kExitOk) {
+        return rc;
+    }
+    gtt_osw_profile profile;
+    gtt_status st = gtt_osw_detect_profile(osw, min_size, &profile, &err);
+    gtt_osw_close(osw);
+    gtt_stream_close(idx_stream);
+    gtt_stream_close(osw_stream);
+    if (st != GTT_OK) {
+        return fail(argv[i], st, err);
+    }
+    char label[64];
+    char rate[16];
+    gtt_audio_format_label(profile.sample_rate, profile.channels, label,
+                           sizeof(label));
+    gtt_audio_rate_label(profile.sample_rate, rate, sizeof(rate));
+    std::printf("slots:    %" PRIu32 " at or above the threshold, "
+                "%" PRIu32 " parsed\n",
+                profile.slots_seen, profile.slots_parsed);
+    std::printf("detected: %s (%" PRIu32 " slots agree, %s)\n",
+                profile.found ? label : "nothing parseable", 
+                profile.slots_agreeing,
+                profile.slot_name != nullptr ? profile.slot_name : "-");
+    std::printf("target:   %d Hz %d ch%s\n", profile.sample_rate,
+                profile.channels,
+                profile.found ? "" : " (mono 32 kHz fallback)");
+    std::printf("bitrate:  %d kbps\n", profile.bitrate_kbps);
+    return kExitOk;
+}
+
+int cmd_osw_convert(int argc, char **argv) {
+    gtt_convert_options opts;
+    gtt_convert_options_init(&opts);
+    int i = 0;
+    for (; i < argc; ++i) {
+        std::string arg = argv[i];
+        if (arg == "--rate" && i + 1 < argc) {
+            opts.target_sample_rate = std::atoi(argv[++i]);
+        } else if (arg == "--channels" && i + 1 < argc) {
+            opts.target_channels = std::atoi(argv[++i]);
+        } else if (arg == "--bitrate" && i + 1 < argc) {
+            opts.bitrate_kbps = std::atoi(argv[++i]);
+        } else if (!arg.empty() && arg[0] == '-') {
+            std::fprintf(stderr, "error: unknown option %s\n", arg.c_str());
+            return kExitUsage;
+        } else {
+            break;
+        }
+    }
+    if (argc - i != 2) {
+        std::fprintf(stderr, "error: osw convert needs <in.mp3> <out.mp3>\n");
+        return kExitUsage;
+    }
+    gtt_stream *in = nullptr;
+    gtt_stream *out = nullptr;
+    gtt_error err{};
+    int64_t size = 0;
+    gtt_status st = gtt_file_stream_open(argv[i], GTT_OPEN_READ, &in, &err);
+    if (st == GTT_OK) {
+        st = gtt_file_stream_open(argv[i + 1], GTT_OPEN_WRITE_TRUNCATE, &out,
+                                  &err);
+    }
+    if (st == GTT_OK) {
+        st = gtt_stream_size(in, &size);
+    }
+    gtt_convert_report report{};
+    if (st == GTT_OK) {
+        opts.log = log_to_stderr;
+        st = gtt_convert_stream(in, 0, static_cast<uint64_t>(size), out, &opts,
+                                &report, nullptr, nullptr, &err);
+    }
+    if (out != nullptr) {
+        gtt_stream_close(out);
+    }
+    if (in != nullptr) {
+        gtt_stream_close(in);
+    }
+    if (st != GTT_OK) {
+        return fail(argv[i], st, err);
+    }
+    std::printf("%d Hz %d ch %d kbps -> %d Hz %d ch %d kbps%s\n"
+                "frames %" PRIu32 " -> %" PRIu32 ", %.2f s, "
+                "%" PRIu64 " -> %" PRIu64 " bytes\n",
+                report.source_rate, report.source_channels,
+                report.source_bitrate_kbps, report.target_rate,
+                report.target_channels, report.target_bitrate_kbps,
+                report.converted ? " (converted)" : " (copied, already matches)",
+                report.input_frames, report.output_frames,
+                report.source_rate > 0
+                    ? static_cast<double>(report.samples) / report.source_rate
+                    : 0.0,
+                report.input_bytes, report.output_bytes);
+    return kExitOk;
+}
+
 int cmd_osw_apply(int argc, char **argv) {
     bool strip_id3 = true;
     bool dedupe = true;
     uint64_t min_size = 0;
+    gtt_osw_rebuild_options format_opts;
+    gtt_osw_rebuild_options_init(&format_opts);
     int i = 0;
     for (; i < argc; ++i) {
         std::string arg = argv[i];
@@ -392,6 +542,8 @@ int cmd_osw_apply(int argc, char **argv) {
             dedupe = false;
         } else if (arg == "--min-size" && i + 1 < argc) {
             min_size = std::strtoull(argv[++i], nullptr, 10);
+        } else if (parse_format_option(arg, argc, argv, i, format_opts)) {
+            continue;
         } else if (!arg.empty() && arg[0] == '-') {
             std::fprintf(stderr, "error: unknown option %s\n", arg.c_str());
             return kExitUsage;
@@ -434,6 +586,10 @@ int cmd_osw_apply(int argc, char **argv) {
     }
     opts.strip_id3 = strip_id3 ? 1 : 0;
     opts.dedupe_tracks = dedupe ? 1 : 0;
+    opts.match_slot_audio = format_opts.match_slot_audio;
+    opts.target_sample_rate = format_opts.target_sample_rate;
+    opts.target_channels = format_opts.target_channels;
+    opts.bitrate_kbps = format_opts.bitrate_kbps;
     opts.log = log_to_stderr;
     uint32_t replaced = 0;
     if (st == GTT_OK) {
@@ -453,19 +609,28 @@ int cmd_osw_apply(int argc, char **argv) {
     if (st != GTT_OK) {
         return fail(argv[i + 3], st, err);
     }
-    std::printf("applied %s -> %s (%u of %lu slots replaced)\n", argv[i + 2],
-                out_path.c_str(), replaced,
-                static_cast<unsigned long>(entries));
+    std::printf("applied %s -> %s (%u of %lu slots replaced)\n"
+                "slots play %d Hz %d ch%s\n",
+                argv[i + 2], out_path.c_str(), replaced,
+                static_cast<unsigned long>(entries),
+                opts.target_sample_rate > 0 ? opts.target_sample_rate : 0,
+                opts.target_channels > 0 ? opts.target_channels : 0,
+                opts.match_slot_audio ? " (matched to the station)"
+                                      : " (copied as-is)");
     return kExitOk;
 }
 
 int cmd_osw_estimate(int argc, char **argv) {
     uint64_t min_size = 0;
+    gtt_osw_rebuild_options format_opts;
+    gtt_osw_rebuild_options_init(&format_opts);
     int i = 0;
     for (; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "--min-size" && i + 1 < argc) {
             min_size = std::strtoull(argv[++i], nullptr, 10);
+        } else if (parse_format_option(arg, argc, argv, i, format_opts)) {
+            continue;
         } else if (!arg.empty() && arg[0] == '-') {
             std::fprintf(stderr, "error: unknown option %s\n", arg.c_str());
             return kExitUsage;
@@ -493,6 +658,10 @@ int cmd_osw_estimate(int argc, char **argv) {
     if (min_size != 0) {
         opts.replace_min_size = min_size;
     }
+    opts.match_slot_audio = format_opts.match_slot_audio;
+    opts.target_sample_rate = format_opts.target_sample_rate;
+    opts.target_channels = format_opts.target_channels;
+    opts.bitrate_kbps = format_opts.bitrate_kbps;
     gtt_osw_rebuild_estimate est;
     gtt_status st = gtt_osw_rebuild_estimate_bytes(osw, argv[i + 2], &opts,
                                                    &est, &err);
@@ -502,12 +671,18 @@ int cmd_osw_estimate(int argc, char **argv) {
     if (st != GTT_OK) {
         return fail(argv[i], st, err);
     }
-    std::printf("osw  %" PRIu64 " bytes\nidx  %" PRIu64 " bytes\n"
+    std::printf("osw  %" PRIu64 " bytes%s\nidx  %" PRIu64 " bytes\n"
                 "slots %" PRIu32 " (%" PRIu32 " replaced)\n"
                 "total %" PRIu64 " bytes%s\n",
-                est.osw_bytes, est.idx_bytes, est.entries, est.replaced,
+                est.osw_bytes, est.approximate ? " (estimated)" : "",
+                est.idx_bytes, est.entries, est.replaced,
                 est.osw_bytes + est.idx_bytes,
                 est.fits_index ? "" : " (does not fit the 32-bit .idx)");
+    if (est.target_sample_rate > 0) {
+        std::printf("audio %d Hz %d ch%s (%" PRIu32 " track(s) converted)\n",
+                    est.target_sample_rate, est.target_channels,
+                    est.profile_found ? "" : " fallback", est.converted);
+    }
     return kExitOk;
 }
 
@@ -651,6 +826,12 @@ int main(int argc, char **argv) {
         }
         if (sub == "estimate") {
             return cmd_osw_estimate(argc - 3, argv + 3);
+        }
+        if (sub == "profile") {
+            return cmd_osw_profile(argc - 3, argv + 3);
+        }
+        if (sub == "convert") {
+            return cmd_osw_convert(argc - 3, argv + 3);
         }
         if (sub == "unpack") {
             return cmd_osw_unpack(argc - 3, argv + 3);

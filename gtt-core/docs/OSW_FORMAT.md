@@ -183,6 +183,38 @@ Details that matter when the result is dropped into
   bridge returns the same counters as `replaced=`, `entries=` and `bytes=`,
   which the Android app shows on the success card.
 
+## Slot audio format (what the game plays a slot at)
+
+The game decodes each slot with the MPEG frame header it finds there: a slot is
+not "32 kHz mono because the code says so", it plays at exactly the sample rate
+and channel count of its own frames. Drop a 44.1 kHz stereo track into a 32 kHz
+mono slot and it plays slow and pitched down -- the classic "my custom radio
+sounds like a remix" bug.
+
+`gtt_osw_detect_profile()` (CLI: `gtt-cli osw profile`) reads the first bytes of
+every entry at or above the same `replace_min_size`, parses the MPEG frame
+header (MPEG-1/2/2.5 Layer III, skipping ID3v2), and reports the format the
+majority of music slots use, plus how many slots agreed:
+
+```text
+found=1|rate=32000|channels=1|bitrate=64|slots=16|parsed=16|agree=16|name=...
+```
+
+`gtt_osw_rebuild()` uses that profile as its audio target when
+`target_sample_rate` / `target_channels` are 0 (`--auto`, and the app's default):
+every track whose format differs is decoded with minimp3, resampled
+(windowed-sinc, per-track history carried between 64 KiB blocks) and re-encoded
+with shine at the slot rate and channel count. Tracks already at the target
+format are copied untouched (`--no-match` copies everything). A station whose
+slots cannot be parsed falls back to 32 kHz mono, which is what the shipping
+stations use. Forcing a format is possible for modded APKs (`--rate`,
+`--channels`, `--bitrate`).
+
+Conversion is why the estimate carries `approximate`: `osw_bytes` is exact when
+every track is copied, but an encoded track's length depends on the encoder, so
+the CLI and the JNI bridge both flag it (`approximate=1`) instead of pretending
+to be byte exact.
+
 ## Tooling used to verify this document
 
 ```sh

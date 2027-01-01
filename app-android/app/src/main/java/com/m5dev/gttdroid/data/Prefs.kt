@@ -45,6 +45,14 @@ class Prefs(context: Context) {
         get() = store.getString("storage_mode", null)
         set(value) = store.edit().putString("storage_mode", value).apply()
 
+    /**
+     * Audio target for the rebuilt slots: "auto" (follow the station, the
+     * default) or "fix:<rate>:<channels>". Written by [AudioTarget.toPrefs].
+     */
+    var audioTarget: String
+        get() = store.getString("audio_target", "auto") ?: "auto"
+        set(value) = store.edit().putString("audio_target", value).apply()
+
     /** True once the app has actually asked for the storage permission. */
     var storagePermissionAsked: Boolean
         get() = store.getBoolean("storage_permission_asked", false)

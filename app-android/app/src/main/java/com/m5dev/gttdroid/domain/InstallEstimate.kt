@@ -18,11 +18,30 @@ data class InstallEstimate(
     val replaced: Int,
     val entries: Int,
     val fits: Boolean,
+    /** Format the replaced slots will play at; 0 Hz when audio is copied. */
+    val targetSampleRate: Int = 0,
+    val targetChannels: Int = 0,
+    /** Tracks that will be decoded, resampled and re-encoded. */
+    val converted: Int = 0,
+    /** True when [oswBytes] is an estimate because tracks are converted. */
+    val approximate: Boolean = false,
+    /** True when the target came from the station's own slots. */
+    val profileFound: Boolean = false,
 ) {
     val totalBytes: Long get() = oswBytes + idxBytes
 
+    val target: AudioFormat?
+        get() = if (targetSampleRate > 0 && targetChannels > 0) {
+            AudioFormat(targetSampleRate, targetChannels)
+        } else {
+            null
+        }
+
     companion object {
-        /** Parses `osw=|idx=|replaced=|entries=|fits=` from the JNI bridge. */
+        /**
+         * Parses the bridge line:
+         * `osw=|idx=|replaced=|entries=|fits=|rate=|channels=|converted=|approximate=|profile=`
+         */
         fun parse(line: String): InstallEstimate? {
             val fields = line.split('|').mapNotNull { part ->
                 val index = part.indexOf('=')
@@ -36,6 +55,11 @@ data class InstallEstimate(
                 replaced = fields["replaced"]?.toIntOrNull() ?: 0,
                 entries = fields["entries"]?.toIntOrNull() ?: 0,
                 fits = fields["fits"] != "0",
+                targetSampleRate = fields["rate"]?.toIntOrNull() ?: 0,
+                targetChannels = fields["channels"]?.toIntOrNull() ?: 0,
+                converted = fields["converted"]?.toIntOrNull() ?: 0,
+                approximate = fields["approximate"] == "1",
+                profileFound = fields["profile"] == "1",
             )
         }
     }
