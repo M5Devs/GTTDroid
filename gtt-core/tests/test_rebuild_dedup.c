@@ -160,6 +160,8 @@ static void test_single_track_is_written_once(void) {
 
     /* The estimate is exact and does not duplicate the track. */
     gtt_osw_rebuild_options_init(&ropts);
+    /* Synthetic frames only exercise the container. */
+    ropts.match_slot_audio = 0;
     CHECK(gtt_osw_rebuild_estimate_bytes(osw, tracks, &ropts, &est, &err) ==
           GTT_OK);
     CHECK_EQ_U64(est.replaced, SLOTS);
@@ -250,6 +252,8 @@ static void test_single_track_is_written_once(void) {
               GTT_OK);
         CHECK(gtt_osw_open(in_a, in_b, &source, &err) == GTT_OK);
         gtt_osw_rebuild_options_init(&ropts);
+    /* Synthetic frames only exercise the container. */
+    ropts.match_slot_audio = 0;
         ropts.dedupe_tracks = 0;
         CHECK(gtt_osw_rebuild_estimate_bytes(source, tracks, &ropts, &big,
                                              &err) == GTT_OK);
@@ -409,6 +413,8 @@ static void test_rebuild_from_obb_window(void) {
         CHECK(gtt_file_stream_open(out_idx_path, GTT_OPEN_WRITE_TRUNCATE,
                                    &out_idx, &err) == GTT_OK);
         gtt_osw_rebuild_options_init(&opts);
+        /* Synthetic frames only exercise the container. */
+        opts.match_slot_audio = 0;
         CHECK(gtt_osw_rebuild(osw, tracks, out, out_idx, &opts, &replaced,
                               &err) == GTT_OK);
         CHECK_EQ_U64(replaced, 2);

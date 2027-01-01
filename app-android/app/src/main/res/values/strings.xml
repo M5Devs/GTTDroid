@@ -188,6 +188,13 @@
     <string name="audio_format_stereo">%1$s Stereo</string>
     <string name="stage_installing">Installing into the game…</string>
     <string name="success_title">Done!</string>
+    <string name="success_proof_slots">%1$d of %2$d slots replaced</string>
+    <string name="success_proof_size">%1$s on disk</string>
+    <string name="success_proof_format">Slots play %1$s</string>
+    <string name="success_proof_path">%1$s</string>
+    <string name="success_proof_verified">Verified: reopened after install</string>
+    <string name="success_copy_report">Copy report</string>
+    <string name="success_report_copied">Report copied</string>
     <string name="success_body">Open GTA: SA and tune to %1$s.</string>
     <string name="success_pack_only">The archive was saved to GTTDroid/out because the game folder is not writable. Grant access below, then tap Apply again.</string>
     <string name="open_game">Open GTA: SA</string>

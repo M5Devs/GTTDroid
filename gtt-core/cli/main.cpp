@@ -609,12 +609,35 @@ int cmd_osw_apply(int argc, char **argv) {
     if (st != GTT_OK) {
         return fail(argv[i + 3], st, err);
     }
-    std::printf("applied %s -> %s (%u of %lu slots replaced)\n"
+    /* The forced target is 0 under --auto; the estimate knows what the
+     * station's own slots play at, so report that instead of zeros. */
+    gtt_osw_rebuild_estimate summary{};
+    {
+        gtt_stream *probe = nullptr;
+        gtt_stream *probe_idx = nullptr;
+        gtt_osw *probe_osw = nullptr;
+        gtt_error probe_err{};
+        if (cmd_osw_open(argv[i], idx_arg, &probe_osw, &probe, &probe_idx,
+                         &probe_err) == kExitOk) {
+            gtt_osw_rebuild_estimate_bytes(probe_osw, argv[i + 2], &opts,
+                                           &summary, &probe_err);
+            gtt_osw_close(probe_osw);
+            gtt_stream_close(probe_idx);
+            gtt_stream_close(probe);
+        }
+    }
+    const int play_rate = opts.target_sample_rate > 0
+                              ? opts.target_sample_rate
+                              : summary.target_sample_rate;
+    const int play_channels = opts.target_channels > 0
+                                  ? opts.target_channels
+                                  : summary.target_channels;
+    std::printf("applied %s -> %s (%u of %lu slots replaced, %u converted)\n"
                 "slots play %d Hz %d ch%s\n",
                 argv[i + 2], out_path.c_str(), replaced,
                 static_cast<unsigned long>(entries),
-                opts.target_sample_rate > 0 ? opts.target_sample_rate : 0,
-                opts.target_channels > 0 ? opts.target_channels : 0,
+                static_cast<unsigned>(summary.converted), play_rate,
+                play_channels,
                 opts.match_slot_audio ? " (matched to the station)"
                                       : " (copied as-is)");
     return kExitOk;

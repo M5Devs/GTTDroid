@@ -32,6 +32,9 @@
 
 #define GTT_CONVERT_SLACK (16u * 1024u)
 #define GTT_CONVERT_JUNK_MAX (256u * 1024u)
+/* A Layer III frame is at most 1440 bytes (320 kbps at 32 kHz) plus padding;
+ * 2048 is a round bound that always holds a whole frame with room to spare. */
+#define GTT_CONVERT_MAX_FRAME 2048u
 
 static const int k_bitrates_mpeg1[] = {32,  40,  48,  56,  64,  80,  96,
                                        112, 128, 160, 192, 224, 256, 320};
@@ -362,13 +365,56 @@ static size_t skip_id3(const uint8_t *buf, size_t avail) {
     return tag < avail ? tag : avail;
 }
 
+/*
+ * A conversion that decodes only part of the payload used to look like a
+ * success: the slot was written short (or empty) and the game fell back to the
+ * station inside the OBB, so the phone played vanilla radio. Refuse that here
+ * instead, where the caller can still report a real failure.
+ */
+static gtt_status check_decode_health(const convert_pipe *p, uint64_t size,
+                                      gtt_error *err) {
+    const gtt_convert_report *report = p->report;
+    uint64_t expected;
+    uint64_t decoded;
+
+    if (report->input_frames == 0) {
+        return gtt_error_set(err, GTT_ERR_FORMAT, -1,
+                             "no decodable MPEG frame in %llu bytes of audio",
+                             (unsigned long long)size);
+    }
+    if (report->skipped_bytes > GTT_CONVERT_JUNK_MAX &&
+        report->skipped_bytes * 100u > size * 2u) {
+        return gtt_error_set(
+            err, GTT_ERR_TRUNCATED, -1,
+            "%llu of %llu bytes (%u frames) were not decodable",
+            (unsigned long long)report->skipped_bytes,
+            (unsigned long long)size, (unsigned)report->skipped_frames);
+    }
+    if (report->source_rate <= 0 || report->source_bitrate_kbps <= 0 ||
+        report->source_is_vbr || size < 64u * 1024u) {
+        return GTT_OK;
+    }
+    /* Duration the payload claims at its own bitrate, against what decoded.
+     * A VBR stream is judged against its first frame, so stay lenient: this
+     * catches a loop that lost most of the file, not a normal short tail. */
+    expected = size * 8u / ((uint64_t)report->source_bitrate_kbps * 1000u);
+    decoded = report->samples / (uint64_t)report->source_rate;
+    if (expected > 5u && decoded * 100u < expected * 75u) {
+        return gtt_error_set(err, GTT_ERR_TRUNCATED, -1,
+                             "only %llu of about %llu seconds decoded",
+                             (unsigned long long)decoded,
+                             (unsigned long long)expected);
+    }
+    return GTT_OK;
+}
+
 static gtt_status run_conversion(gtt_stream *in, uint64_t offset, uint64_t size,
                                  convert_pipe *p, uint8_t *buf,
                                  size_t buf_size, gtt_error *err) {
     mp3dec_t dec;
     size_t avail = 0;
-    size_t junk = 0;
     uint64_t total = 0;
+    int eof = 0;
     gtt_status st;
 
     mp3dec_init(&dec);
@@ -377,23 +423,28 @@ static gtt_status run_conversion(gtt_stream *in, uint64_t offset, uint64_t size,
         return st;
     }
     for (;;) {
-        while (avail < buf_size && total < size) {
-            size_t want = size - total < buf_size - avail
-                              ? (size_t)(size - total)
-                              : buf_size - avail;
-            size_t got = 0;
-            st = gtt_stream_read(in, buf + avail, want, &got);
-            if (st != GTT_OK) {
-                return st;
+        if (!eof) {
+            while (avail < buf_size && total < size) {
+                size_t want = size - total < buf_size - avail
+                                  ? (size_t)(size - total)
+                                  : buf_size - avail;
+                size_t got = 0;
+                st = gtt_stream_read(in, buf + avail, want, &got);
+                if (st != GTT_OK) {
+                    return st;
+                }
+                if (got == 0) {
+                    eof = 1; /* short file: finish what we have */
+                    break;
+                }
+                avail += got;
+                total += got;
+                if (p->progress != NULL) {
+                    p->progress(p->progress_user, total, size);
+                }
             }
-            if (got == 0) {
-                total = size; /* short file: finish what we have */
-                break;
-            }
-            avail += got;
-            total += got;
-            if (p->progress != NULL) {
-                p->progress(p->progress_user, total, size);
+            if (total >= size) {
+                eof = 1;
             }
         }
         if (avail == 0) {
@@ -401,10 +452,11 @@ static gtt_status run_conversion(gtt_stream *in, uint64_t offset, uint64_t size,
         }
         {
             size_t at = 0;
-            int advanced = 0;
             while (at < avail) {
                 mp3dec_frame_info_t info;
+                size_t frame;
                 int samples;
+
                 if (at == 0) {
                     size_t skip = skip_id3(buf, avail);
                     if (skip > 0) {
@@ -412,24 +464,48 @@ static gtt_status run_conversion(gtt_stream *in, uint64_t offset, uint64_t size,
                         continue;
                     }
                 }
+                /*
+                 * minimp3 clears its bit reservoir whenever a frame looks
+                 * incomplete, and the next frame then fails to decode. Never
+                 * hand it less than one whole maximum frame plus a header, so
+                 * a frame that straddles the buffer edge is impossible.
+                 */
+                if (!eof && avail - at < GTT_CONVERT_MAX_FRAME + 8u) {
+                    break;
+                }
                 memset(&info, 0, sizeof(info));
                 samples = mp3dec_decode_frame(&dec, buf + at, (int)(avail - at),
                                               p->pcm, &info);
                 if (info.frame_bytes <= 0) {
-                    break; /* need more data */
-                }
-                if (samples == 0 && info.frame_bytes > 0) {
-                    /* Junk or a frame minimp3 could not use: step over it. */
-                    junk += (size_t)info.frame_bytes;
-                    at += (size_t)info.frame_bytes;
-                    advanced = 1;
-                    if (junk > GTT_CONVERT_JUNK_MAX &&
-                        p->report->input_frames == 0) {
-                        return gtt_error_set(err, GTT_ERR_FORMAT, -1,
-                                             "no MPEG frame found in the "
-                                             "first %llu bytes of the track",
-                                             (unsigned long long)junk);
+                    /*
+                     * No usable header here. minimp3 also returns 0 when the
+                     * frame that starts here is not complete yet, so only call
+                     * it junk once a whole maximum-size frame fits and it still
+                     * does not parse; otherwise wait for the next read.
+                     */
+                    if (!eof && avail - at <= GTT_CONVERT_MAX_FRAME) {
+                        break;
                     }
+                    at++;
+                    p->report->skipped_bytes++;
+                    continue;
+                }
+                frame = (size_t)info.frame_bytes;
+                if (samples == 0) {
+                    /*
+                     * A header without samples: either the frame is not
+                     * complete in the buffer yet, or it is a Xing/Info frame
+                     * (or a damaged one) at the end of the payload. Keeping
+                     * the bytes is what stops a frame being dropped at every
+                     * buffer boundary; minimp3 needs the next header too, so
+                     * leave a margin before declaring the tail junk.
+                     */
+                    if (!eof && avail - at < frame + 8) {
+                        break;
+                    }
+                    p->report->skipped_frames++;
+                    p->report->skipped_bytes += (uint64_t)frame;
+                    at += frame;
                     continue;
                 }
                 p->report->samples += (uint64_t)samples;
@@ -443,29 +519,19 @@ static gtt_status run_conversion(gtt_stream *in, uint64_t offset, uint64_t size,
                 if (st != GTT_OK) {
                     return st;
                 }
-                at += (size_t)info.frame_bytes;
-                advanced = 1;
+                at += frame;
             }
             if (at > 0) {
                 memmove(buf, buf + at, avail - at);
                 avail -= at;
-            } else if (total >= size) {
-                /* Nothing more to read and no frame left: done. */
+            } else if (eof) {
+                /* Nothing left that can be decoded. */
                 avail = 0;
                 break;
             }
-            if (!advanced && total >= size) {
-                avail = 0;
-                break;
-            }
-        }
-        if (total >= size && avail < MINIMP3_MAX_SAMPLES_PER_FRAME) {
-            /* Only a partial frame can remain; a full pass already saw it. */
-            avail = 0;
-            break;
         }
     }
-    return GTT_OK;
+    return check_decode_health(p, size, err);
 }
 
 static int frame_bytes_of(int rate, int kbps) {
@@ -501,7 +567,7 @@ gtt_status gtt_convert_stream(gtt_stream *in, uint64_t offset, uint64_t size,
         gtt_convert_options_init(&defaults);
         opts = &defaults;
     }
-    if (opts->buffer_size < 4096u) {
+    if (opts->buffer_size < GTT_CONVERT_MAX_FRAME + 8u) {
         defaults = *opts;
         defaults.buffer_size = GTT_DEFAULT_BUFFER_SIZE;
         opts = &defaults;
@@ -517,6 +583,7 @@ gtt_status gtt_convert_stream(gtt_stream *in, uint64_t offset, uint64_t size,
     report->source_rate = info.sample_rate;
     report->source_channels = info.channels;
     report->source_bitrate_kbps = info.bitrate_kbps;
+    report->source_is_vbr = info.is_vbr;
     report->source_kind = (int)info.kind;
     report->source_id3_bytes = info.id3_bytes;
 

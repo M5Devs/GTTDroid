@@ -19,6 +19,13 @@ set(GTT_BUILD_CLI OFF CACHE BOOL "" FORCE)
 set(GTT_WARNINGS_AS_ERRORS OFF CACHE BOOL "" FORCE)
 set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
 
+# The converter is pure CPU: minimp3 plus shine at -O0 is several times
+# slower, and a 53 MB track already runs for minutes on a Helio P35. Optimise
+# the C code in every variant, Debug included; the JNI glue stays debuggable.
+if(NOT CMAKE_BUILD_TYPE OR CMAKE_BUILD_TYPE STREQUAL "Debug")
+  add_compile_options(-O2)
+endif()
+
 set(GTT_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../gtt-core)
 set(GTT_RADIO_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../gtt-radio-plugin/core)
 

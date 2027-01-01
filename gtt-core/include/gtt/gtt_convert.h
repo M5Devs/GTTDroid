@@ -67,6 +67,9 @@ typedef struct gtt_convert_report {
     int converted;          /* 0: the payload was copied as it came */
     int source_kind;        /* gtt_audio_kind of the input as detected */
     uint64_t source_id3_bytes; /* leading ID3v2 bytes skipped by seeking */
+    uint32_t skipped_frames; /* frames dropped as undecodable (junk/truncated) */
+    uint64_t skipped_bytes;  /* payload bytes those frames occupied */
+    int source_is_vbr;       /* Xing/Info/VBRI seen: the duration check is off */
 } gtt_convert_report;
 
 typedef void (*gtt_convert_progress_fn)(void *user, uint64_t done,

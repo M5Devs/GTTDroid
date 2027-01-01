@@ -31,6 +31,7 @@
 #include "gtt/gtt_file.h"
 #include "gtt/gtt_osw.h"
 #include "gtt_test.h"
+#include "support/mp3_stub.h"
 #include "minimp3.h"
 #include "shine.h"
 
@@ -1244,8 +1245,174 @@ static void test_wav_becomes_slot_audio(void) {
 }
 
 
+/*
+ * A frame used to be dropped at every buffer boundary: minimp3 wipes its bit
+ * reservoir when a frame looks incomplete, the next frame then fails, and the
+ * old loop stepped over it as "junk". On a 53 MB track that was 43 seconds of
+ * missing audio, and with small reads it was the whole track - written as a
+ * "successful" install the game could not play, so the phone fell back to the
+ * station inside the OBB and played vanilla radio.
+ */
+static void check_no_frames_dropped(size_t buffer_size, const char *label) {
+    char in_path[1024];
+    char out_path[1024];
+    gtt_stream *in = NULL;
+    gtt_stream *out = NULL;
+    gtt_convert_options opts;
+    gtt_convert_report report;
+    gtt_error err;
+    gtt_status status;
+    int64_t size = 0;
+    double source_seconds = 20.0;
+
+    join_path(in_path, sizeof(in_path), test_tmpdir(), "boundary-in.mp3");
+    join_path(out_path, sizeof(out_path), test_tmpdir(), "boundary-out.mp3");
+    CHECK(make_tone_mp3(in_path, 44100, 2, source_seconds, 128));
+
+    gtt_error_clear(&err);
+    gtt_convert_options_init(&opts);
+    opts.target_sample_rate = 32000;
+    opts.target_channels = 1;
+    opts.buffer_size = buffer_size;
+    CHECK(gtt_file_stream_open(in_path, GTT_OPEN_READ, &in, &err) == GTT_OK);
+    CHECK(gtt_file_stream_open(out_path, GTT_OPEN_WRITE_TRUNCATE, &out, &err) ==
+          GTT_OK);
+    gtt_stream_size(in, &size);
+    status = gtt_convert_stream(in, 0, (uint64_t)size, out, &opts, &report, NULL,
+                                NULL, &err);
+    gtt_stream_close(out);
+    gtt_stream_close(in);
+    CHECK_MSG(status == GTT_OK, "%s: convert failed (%s)", label, err.message);
+    CHECK_MSG(report.skipped_frames == 0, "%s: %u frames dropped as junk",
+              label, (unsigned)report.skipped_frames);
+    CHECK_EQ_U64(report.skipped_bytes, 0);
+    {
+        /* Every sample of the tone must have been decoded: the source holds
+         * source_seconds * 44100, and a boundary loss shows up as a short
+         * count that grows as the buffer shrinks. */
+        double decoded = (double)report.samples / 44100.0;
+        /* The encoder pads the tail, so allow 0.25 s; a boundary loss is at
+         * least 0.4 s even at 64 KiB and grows as the buffer shrinks. */
+        CHECK_MSG(fabs(decoded - source_seconds) < 0.25,
+                  "%s: %.2f s decoded of %.1f s", label, decoded,
+                  source_seconds);
+    }
+}
+
+static void test_buffer_boundaries_keep_every_frame(void) {
+    check_no_frames_dropped(64u * 1024u, "64 KiB");
+    check_no_frames_dropped(4096u, "4 KiB");
+    check_no_frames_dropped(2048u + 8u, "smallest allowed");
+}
+
+/* Payloads that are not real MPEG frames must fail, not be written short. */
+static void test_undecodable_payload_is_refused(void) {
+    char in_path[1024];
+    char out_path[1024];
+    gtt_stream *in = NULL;
+    gtt_stream *out = NULL;
+    gtt_convert_options opts;
+    gtt_convert_report report;
+    gtt_error err;
+    gtt_status status;
+    unsigned char *blob = (unsigned char *)malloc(256u * 1024u);
+
+    CHECK(blob != NULL);
+    if (blob == NULL) {
+        return;
+    }
+    gtt_test_mp3_frames(blob, 256u * 1024u, 1);
+    join_path(in_path, sizeof(in_path), test_tmpdir(), "fake-in.mp3");
+    join_path(out_path, sizeof(out_path), test_tmpdir(), "fake-out.mp3");
+    CHECK(test_write_file(in_path, blob, 256u * 1024u) == 0);
+    free(blob);
+
+    gtt_error_clear(&err);
+    gtt_convert_options_init(&opts);
+    opts.target_sample_rate = 32000;
+    opts.target_channels = 1;
+    CHECK(gtt_file_stream_open(in_path, GTT_OPEN_READ, &in, &err) == GTT_OK);
+    CHECK(gtt_file_stream_open(out_path, GTT_OPEN_WRITE_TRUNCATE, &out, &err) ==
+          GTT_OK);
+    status = gtt_convert_stream(in, 0, 256u * 1024u, out, &opts, &report, NULL,
+                                NULL, &err);
+    gtt_stream_close(out);
+    gtt_stream_close(in);
+    CHECK_MSG(status == GTT_ERR_FORMAT || status == GTT_ERR_TRUNCATED,
+              "undecodable payload returned %d", (int)status);
+}
+
+/* A rebuild that replaces nothing is a failure, not a silent no-op. */
+static void test_rebuild_without_slots_is_refused(void) {
+    char dir[1024];
+    char src[1100];
+    char tracks[1100];
+    char osw_path[1100];
+    char idx_path[1100];
+    char out_path[1100];
+    char out_idx_path[1100];
+    gtt_stream *osw_in = NULL;
+    gtt_stream *idx_in = NULL;
+    gtt_stream *out = NULL;
+    gtt_stream *out_idx = NULL;
+    gtt_osw *osw = NULL;
+    gtt_osw_rebuild_options opts;
+    gtt_error err;
+    gtt_status status;
+    uint32_t replaced = 99;
+    unsigned char small[4096];
+
+    snprintf(dir, sizeof(dir), "%s/no-slots", test_tmpdir());
+    make_dir(dir);
+    snprintf(src, sizeof(src), "%s/src", dir);
+    snprintf(tracks, sizeof(tracks), "%s/tracks", dir);
+    make_dir(src);
+    make_dir(tracks);
+    snprintf(osw_path, sizeof(osw_path), "%s/MH.osw", dir);
+    snprintf(idx_path, sizeof(idx_path), "%s/MH.osw.idx", dir);
+    snprintf(out_path, sizeof(out_path), "%s/new.osw", dir);
+    snprintf(out_idx_path, sizeof(out_idx_path), "%s/new.osw.idx", dir);
+
+    /* One tiny slot, below the 800 KiB music threshold. */
+    memset(small, 0, sizeof(small));
+    {
+        unsigned char index[4 + 10 + 6];
+        memset(index, 0, sizeof(index));
+        index[0] = 1; /* one entry */
+        index[4 + 4] = (unsigned char)(sizeof(small) & 0xFF);
+        index[4 + 5] = (unsigned char)((sizeof(small) >> 8) & 0xFF);
+        index[4 + 8] = 6;
+        memcpy(index + 14, "dj.mp3", 6);
+        CHECK(test_write_file(idx_path, index, sizeof(index)) == 0);
+    }
+    CHECK(test_write_file(osw_path, small, sizeof(small)) == 0);
+
+    gtt_error_clear(&err);
+    CHECK(gtt_file_stream_open(osw_path, GTT_OPEN_READ, &osw_in, &err) == GTT_OK);
+    CHECK(gtt_file_stream_open(idx_path, GTT_OPEN_READ, &idx_in, &err) == GTT_OK);
+    CHECK_MSG(gtt_osw_open(osw_in, idx_in, &osw, &err) == GTT_OK, "%s", err.message);
+    CHECK(gtt_file_stream_open(out_path, GTT_OPEN_WRITE_TRUNCATE, &out, &err) ==
+          GTT_OK);
+    CHECK(gtt_file_stream_open(out_idx_path, GTT_OPEN_WRITE_TRUNCATE, &out_idx,
+                               &err) == GTT_OK);
+    gtt_osw_rebuild_options_init(&opts);
+    status = gtt_osw_rebuild(osw, tracks, out, out_idx, &opts, &replaced, &err);
+    gtt_stream_close(out_idx);
+    gtt_stream_close(out);
+    gtt_osw_close(osw);
+    gtt_stream_close(idx_in);
+    gtt_stream_close(osw_in);
+    CHECK_MSG(status == GTT_ERR_NOT_FOUND,
+              "a rebuild with no replaced slot returned %d", (int)status);
+    CHECK_EQ_U64(replaced, 0);
+}
+
 TEST_MAIN_BEGIN()
+
 RUN(test_44100_stereo_to_32k_mono);
+RUN(test_buffer_boundaries_keep_every_frame);
+RUN(test_undecodable_payload_is_refused);
+RUN(test_rebuild_without_slots_is_refused);
 RUN(test_48000_stereo_to_32k_mono);
 RUN(test_44100_stereo_to_22050_mono);
 RUN(test_mono_44k_to_stereo_32k);

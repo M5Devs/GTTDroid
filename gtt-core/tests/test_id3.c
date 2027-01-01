@@ -390,6 +390,8 @@ static void test_rebuild_slots(void) {
         CHECK(gtt_file_stream_open(out_idx_path, GTT_OPEN_WRITE_TRUNCATE,
                                    &out_idx, &err) == GTT_OK);
         gtt_osw_rebuild_options_init(&ropts);
+    /* Synthetic frames only exercise the container. */
+    ropts.match_slot_audio = 0;
         CHECK(gtt_osw_rebuild(osw, tracks, out, out_idx, &ropts, &replaced,
                               &err) == GTT_OK);
         CHECK_EQ_U64(replaced, 2);
@@ -515,6 +517,8 @@ static void test_rebuild_from_obb_zip(void) {
     CHECK(gtt_file_stream_open(out_idx_path, GTT_OPEN_WRITE_TRUNCATE, &out_idx,
                                &err) == GTT_OK);
     gtt_osw_rebuild_options_init(&ropts);
+    /* Synthetic frames only exercise the container. */
+    ropts.match_slot_audio = 0;
     ropts.replace_min_size = 2048; /* both 4 KiB music slots, not the jingle */
     CHECK(gtt_osw_rebuild(osw, tracks, out, out_idx, &ropts, &replaced,
                           &err) == GTT_OK);

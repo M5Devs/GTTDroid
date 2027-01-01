@@ -188,6 +188,13 @@
     <string name="audio_format_stereo">%1$s ستيريو</string>
     <string name="stage_installing">جارٍ التثبيت داخل اللعبة…</string>
     <string name="success_title">تم!</string>
+    <string name="success_proof_slots">تم استبدال %1$d من %2$d خانة</string>
+    <string name="success_proof_size">%1$s على القرص</string>
+    <string name="success_proof_format">الخانات تعمل بـ %1$s</string>
+    <string name="success_proof_path">%1$s</string>
+    <string name="success_proof_verified">تم التحقق: أُعيد فتح الملف بعد التثبيت</string>
+    <string name="success_copy_report">نسخ التقرير</string>
+    <string name="success_report_copied">تم نسخ التقرير</string>
     <string name="success_body">افتح GTA: SA واضبط الراديو على %1$s.</string>
     <string name="success_pack_only">حُفظ الأرشيف في GTTDroid/out لأن مجلد اللعبة غير قابل للكتابة. امنح الوصول أدناه ثم اضغط تطبيق مرة أخرى.</string>
     <string name="open_game">فتح GTA: SA</string>

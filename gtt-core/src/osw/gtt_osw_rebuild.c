@@ -247,8 +247,14 @@ static gtt_status write_track(const char *tracks_dir,
                                     range.audio_size, osw_out, cv, &report,
                                     NULL, NULL, err);
             if (st == GTT_OK) {
-                *out_size = (uint32_t)report.output_bytes;
-                *out_converted = report.converted;
+                if (report.output_bytes == 0 || report.output_frames == 0) {
+                    st = gtt_error_set(
+                        err, GTT_ERR_FORMAT, (int64_t)range.audio_offset,
+                        "'%s' converted to an empty stream", track->rel_path);
+                } else {
+                    *out_size = (uint32_t)report.output_bytes;
+                    *out_converted = report.converted;
+                }
             } else if (st == GTT_ERR_FORMAT || st == GTT_ERR_UNSUPPORTED ||
                        st == GTT_ERR_TRUNCATED) {
                 /* Keep the reason, add which file it belongs to. */
@@ -527,6 +533,18 @@ gtt_status gtt_osw_rebuild(gtt_osw *src, const char *tracks_dir,
     }
     if (st == GTT_OK) {
         st = gtt_stream_flush(idx_out);
+    }
+    /*
+     * A rebuild that replaced nothing writes the vanilla slots back and looks
+     * like a success, which is how "applied" could end with the phone still
+     * playing the original station. Refuse it: the caller asked to install
+     * tracks, and none of them reached the archive.
+     */
+    if (st == GTT_OK && replaced == 0) {
+        st = gtt_error_set(
+            err, GTT_ERR_NOT_FOUND, -1,
+            "no slot was replaced: every entry is smaller than %llu bytes",
+            (unsigned long long)opts->replace_min_size);
     }
     if (st == GTT_OK && out_replaced != NULL) {
         *out_replaced = replaced;

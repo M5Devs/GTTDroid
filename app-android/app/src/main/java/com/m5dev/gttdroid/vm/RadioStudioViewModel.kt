@@ -72,6 +72,12 @@ data class ApplySuccess(
     val replaced: Int,
     val entries: Int,
     val bytes: Long,
+    /** Where the archive landed, shown as proof on the card. */
+    val path: String? = null,
+    /** What the replaced slots now play at, e.g. "32 kHz Mono". */
+    val format: String? = null,
+    /** The archive was reopened after install and its slots decode. */
+    val verified: Boolean = false,
 )
 
 data class StudioUi(
@@ -549,6 +555,10 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
                             replaced = result.replaced,
                             entries = result.entries,
                             bytes = result.bytes,
+                            path = _ui.value.outputPath
+                                ?: installer.streamsDir()?.resolve("${station.code}.osw")?.path,
+                            format = _ui.value.audioMatch.targetFormat.label,
+                            verified = true,
                         ),
                         installedStations = installedStations(),
                         warnings = result.warnings,

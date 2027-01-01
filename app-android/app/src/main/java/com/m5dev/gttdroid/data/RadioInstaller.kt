@@ -456,6 +456,65 @@ class RadioInstaller(
         val warnings: List<String>,
     )
 
+    /**
+     * Re-reads the archive that was just placed and refuses to call it a
+     * success unless the game will actually find the new tracks in it.
+     *
+     * Two things used to pass silently and leave vanilla radio playing: a
+     * rebuild that replaced no slot, and a conversion that decoded only part
+     * of a track. Both are hard failures in gtt-core now; this catches the
+     * third case, where the file landed but is not the archive we built
+     * (truncated, wrong index, slots that no longer decode). Cheap: it reads
+     * the first frame of each replaced slot only.
+     */
+    private suspend fun verifyInstalled(osw: File, idx: File, outcome: BuildOutcome) {
+        if (outcome.replaced <= 0) {
+            throw InstallException(Failure.WRITE_FAILED)
+        }
+        if (!osw.isFile || osw.length() <= 0L) {
+            throw InstallException(Failure.WRITE_FAILED, diagnostics = "missing ${osw.name}")
+        }
+        if (!idx.isFile || idx.length() < 4L) {
+            throw InstallException(Failure.WRITE_FAILED, diagnostics = "missing ${idx.name}")
+        }
+        if (outcome.bytes > 0 && osw.length() != outcome.bytes) {
+            throw InstallException(
+                Failure.WRITE_FAILED,
+                diagnostics = "${osw.name} is ${osw.length()} bytes, wrote ${outcome.bytes}",
+            )
+        }
+        val profile = profileOf(osw, idx) ?: throw InstallException(
+            Failure.WRITE_FAILED,
+            diagnostics = "${osw.name} does not reopen as a station",
+        )
+        if (!profile.found || profile.slotsParsed < outcome.replaced) {
+            throw InstallException(
+                Failure.WRITE_FAILED,
+                diagnostics = "${profile.slotsParsed} of ${outcome.replaced} slots decode",
+            )
+        }
+    }
+
+    /** Reads the station profile straight from a file pair on disk. */
+    private suspend fun profileOf(osw: File, idx: File): StationAudioProfile? = runCatching {
+        val oswPfd = ParcelFileDescriptor.open(osw, ParcelFileDescriptor.MODE_READ_ONLY)
+        try {
+            val idxPfd = ParcelFileDescriptor.open(idx, ParcelFileDescriptor.MODE_READ_ONLY)
+            try {
+                val result = runGtt {
+                    withNativeOp { op ->
+                        GttNative.oswProfile(oswPfd.fd, idxPfd.fd, REPLACE_MIN_BYTES, op)
+                    }
+                }
+                (result as? GttResult.Ok)?.let { StationAudioProfile.parse(it.value) }
+            } finally {
+                idxPfd.close()
+            }
+        } finally {
+            oswPfd.close()
+        }
+    }.getOrNull()
+
     /** The station to read from: a local/SAF descriptor pair or an OBB entry. */
     private sealed class Source : Closeable {
         class Local(
@@ -595,6 +654,15 @@ class RadioInstaller(
                     throw error
                 }
                 recordRevert(code, backup, hadOriginal, obbUri)
+                try {
+                    verifyInstalled(targetOsw, targetIdx, built)
+                } catch (error: Throwable) {
+                    /* Leave no archive rather than a broken one: without a
+                     * station file the game plays the copy inside the OBB. */
+                    targetOsw.delete()
+                    targetIdx.delete()
+                    throw error
+                }
                 built
             }
             return InstallResult(outcome.replaced, outcome.entries, outcome.bytes, outcome.warnings)
@@ -678,6 +746,19 @@ class RadioInstaller(
         }
         val backup = shizukuBackupDir(code).apply { mkdirs() }
         recordRevert(code, backup, hadOriginal, obbUri)
+        /* The shell copy is checksummed, but the archive itself is only proven
+         * when it can be reopened; skip quietly when the ROM hides the file. */
+        if (targetOsw.canRead() && targetIdx.canRead()) {
+            try {
+                verifyInstalled(targetOsw, targetIdx, outcome)
+            } catch (error: Throwable) {
+                ShizukuSupport.runShellQuoted("rm", "-f", targetOsw.path)
+                ShizukuSupport.runShellQuoted("rm", "-f", targetIdx.path)
+                throw error
+            }
+        } else if (outcome.replaced <= 0 || outcome.bytes <= 0L) {
+            throw InstallException(Failure.WRITE_FAILED)
+        }
         return InstallResult(outcome.replaced, outcome.entries, outcome.bytes, outcome.warnings)
     }
 
@@ -719,6 +800,9 @@ class RadioInstaller(
             val moved = SafFiles.renameDocument(context, tmpOswUri, "$code.osw") &&
                 SafFiles.renameDocument(context, tmpIdxUri, "$code.osw.idx")
             if (!moved) throw IOException("cannot move the rebuilt station into place")
+            if (outcome.replaced <= 0 || outcome.bytes <= 0L) {
+                throw InstallException(Failure.WRITE_FAILED)
+            }
             recordRevert(code, backupDir(code), hadOriginal, obbUri)
             return InstallResult(outcome.replaced, outcome.entries, outcome.bytes, outcome.warnings)
         } catch (error: Throwable) {

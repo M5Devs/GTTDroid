@@ -39,7 +39,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -64,6 +67,7 @@ import com.m5dev.gttdroid.domain.ltr
 import com.m5dev.gttdroid.domain.problem
 import com.m5dev.gttdroid.domain.stationOrDefault
 import com.m5dev.gttdroid.ui.components.Banner
+import com.m5dev.gttdroid.vm.ApplySuccess
 import com.m5dev.gttdroid.ui.components.KeyValueRow
 import com.m5dev.gttdroid.ui.components.LinkButton
 import com.m5dev.gttdroid.ui.components.LtrText
@@ -161,7 +165,7 @@ fun RadioStudioScreen(vm: RadioStudioViewModel = viewModel()) {
             item {
                 SuccessCard(
                     stationName = stringResource(stationOrDefault(success.stationCode).nameRes),
-                    installed = success.installed,
+                    success = success,
                     onOpenGame = { openGame(context) },
                     onRestore = vm::restore,
                     onDismiss = vm::clearSuccess,
@@ -516,11 +520,14 @@ fun RadioStudioScreen(vm: RadioStudioViewModel = viewModel()) {
 @Composable
 private fun SuccessCard(
     stationName: String,
-    installed: Boolean,
+    success: ApplySuccess,
     onOpenGame: () -> Unit,
     onRestore: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val installed = success.installed
+    val clipboard = LocalClipboardManager.current
+    var copied by rememberSaveable { mutableStateOf(false) }
     SectionCard {
         Text(
             text = stringResource(R.string.success_title),
@@ -537,6 +544,24 @@ private fun SuccessCard(
         )
         if (installed) {
             StatusPill(text = stringResource(R.string.apply_ok), positive = true)
+            /* Proof, not just a badge: what landed, how big it is, and what
+             * the slots play now. Copied verbatim into a bug report. */
+            ProofLine(stringResource(R.string.success_proof_slots, success.replaced, success.entries))
+            ProofLine(stringResource(R.string.success_proof_size, formatBytes(success.bytes)))
+            success.format?.let { ProofLine(stringResource(R.string.success_proof_format, it)) }
+            success.path?.let { ProofLine(stringResource(R.string.success_proof_path, it)) }
+            if (success.verified) {
+                ProofLine(stringResource(R.string.success_proof_verified))
+            }
+            LinkButton(
+                text = stringResource(
+                    if (copied) R.string.success_report_copied else R.string.success_copy_report,
+                ),
+                onClick = {
+                    clipboard.setText(AnnotatedString(success.report()))
+                    copied = true
+                },
+            )
         } else {
             StatusPill(
                 text = stringResource(R.string.apply_pack_only_badge),
@@ -560,6 +585,28 @@ private fun SuccessCard(
             modifier = Modifier.fillMaxWidth(),
         )
     }
+}
+
+/** One line of the install receipt; monospace so numbers line up. */
+@Composable
+private fun ProofLine(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall,
+        fontFamily = FontFamily.Monospace,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+/** The receipt as plain text, for pasting into a bug report. */
+private fun ApplySuccess.report(): String = buildString {
+    appendLine("GTTDroid station install")
+    appendLine("station=$stationCode")
+    appendLine("replaced=$replaced of $entries")
+    appendLine("bytes=$bytes")
+    format?.let { appendLine("format=$it") }
+    path?.let { appendLine("path=$it") }
+    appendLine("verified=$verified")
 }
 
 @Composable
