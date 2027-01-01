@@ -480,38 +480,90 @@ static void test_estimate_is_close_to_the_result(void) {
               (unsigned long long)report.output_bytes);
 }
 
+/* Converts a file and returns the status, keeping the error message. */
+static gtt_status convert_expecting_failure(const char *in_path,
+                                            gtt_error *err) {
+    char out_path[1024];
+    gtt_stream *in = NULL;
+    gtt_stream *out = NULL;
+    gtt_convert_report report;
+    gtt_convert_options opts;
+    int64_t size = 0;
+    gtt_status st;
+
+    join_path(out_path, sizeof(out_path), test_tmpdir(), "refused-out.mp3");
+    gtt_error_clear(err);
+    gtt_convert_options_init(&opts);
+    opts.target_sample_rate = 32000;
+    opts.target_channels = 1;
+    if (gtt_file_stream_open(in_path, GTT_OPEN_READ, &in, err) != GTT_OK) {
+        return GTT_ERR_IO;
+    }
+    if (gtt_file_stream_open(out_path, GTT_OPEN_WRITE_TRUNCATE, &out, err) !=
+        GTT_OK) {
+        gtt_stream_close(in);
+        return GTT_ERR_IO;
+    }
+    gtt_stream_size(in, &size);
+    st = gtt_convert_stream(in, 0, (uint64_t)size, out, &opts, &report, NULL,
+                            NULL, err);
+    gtt_stream_close(out);
+    gtt_stream_close(in);
+    return st;
+}
+
 static void test_errors(void) {
     char in_path[1024];
     char out_path[1024];
-    gtt_convert_report report;
     gtt_status status;
     gtt_stream *in = NULL;
     gtt_stream *out = NULL;
     gtt_error err;
     gtt_convert_options opts;
+    gtt_audio_info info;
+    int64_t size = 0;
     static const unsigned char junk[8192] = {0x11, 0x22, 0x33, 0x44};
 
     gtt_error_clear(&err);
     join_path(in_path, sizeof(in_path), test_tmpdir(), "junk.mp3");
     join_path(out_path, sizeof(out_path), test_tmpdir(), "junk-out.mp3");
     CHECK(test_write_file(in_path, junk, sizeof(junk)) == 0);
-    convert_file(in_path, out_path, 32000, 1, &report, &status);
-    /* Not decodable: copied byte for byte with a warning, never truncated. */
-    CHECK(status == GTT_OK);
-    CHECK_EQ_U64(report.unparsed, 1);
-    CHECK_EQ_U64(report.output_bytes, sizeof(junk));
+    /* Not decodable and not a known container: refused, never installed. */
+    status = convert_expecting_failure(in_path, &err);
+    CHECK_MSG(status == GTT_ERR_FORMAT, "junk gave status %d", (int)status);
+    CHECK(strstr(err.message, "not MP3 or WAV") != NULL);
 
     /* A rate the encoder cannot produce is refused, not silently changed. */
+    CHECK(make_tone_mp3(in_path, 44100, 2, 0.5, 128));
+    gtt_error_clear(&err);
+    CHECK(gtt_file_stream_open(in_path, GTT_OPEN_READ, &in, &err) == GTT_OK);
+    CHECK(gtt_file_stream_open(out_path, GTT_OPEN_WRITE_TRUNCATE, &out, &err) == GTT_OK);
+    CHECK(gtt_stream_size(in, &size) == GTT_OK);
     gtt_convert_options_init(&opts);
     opts.target_sample_rate = 12345;
     opts.target_channels = 1;
-    CHECK(gtt_file_stream_open(in_path, GTT_OPEN_READ, &in, &err) == GTT_OK);
-    CHECK(gtt_file_stream_open(out_path, GTT_OPEN_WRITE_TRUNCATE, &out, &err) == GTT_OK);
-    status = gtt_convert_stream(in, 0, sizeof(junk), out, &opts, &report, NULL,
+    status = gtt_convert_stream(in, 0, (uint64_t)size, out, &opts, NULL, NULL,
                                 NULL, &err);
-    CHECK(status == GTT_OK); /* junk is copied before the encoder is asked */
+    CHECK_MSG(status == GTT_ERR_UNSUPPORTED, "an odd rate gave status %d",
+              (int)status);
     gtt_stream_close(out);
     gtt_stream_close(in);
+
+    /* An ID3 tag with nothing after it is a broken file, said plainly. */
+    {
+        unsigned char tag[10 + 32];
+        memset(tag, 0, sizeof(tag));
+        memcpy(tag, "ID3", 3);
+        tag[3] = 3;
+        tag[9] = 32;
+        CHECK(test_write_file(in_path, tag, sizeof(tag)) == 0);
+        CHECK(gtt_file_stream_open(in_path, GTT_OPEN_READ, &in, &err) == GTT_OK);
+        CHECK(gtt_audio_scan_stream(in, 0, sizeof(tag), &info, &err) == GTT_OK);
+        CHECK_EQ_U64(info.kind, GTT_AUDIO_MP3);
+        CHECK_EQ_U64(info.has_frame, 0);
+        gtt_stream_close(in);
+        CHECK(convert_expecting_failure(in_path, &err) == GTT_ERR_FORMAT);
+    }
 }
 
 static void test_rate_labels(void) {
@@ -815,6 +867,383 @@ static void test_rebuild_converts_into_the_slot_format(void) {
     }
 }
 
+/* ---------------------------------------------------------------- id3 */
+
+/* Writes an ID3v2 header with a `body` byte tag body into out[0..9]. */
+static void put_id3_header(unsigned char *out, unsigned body, int footer) {
+    memset(out, 0, 10);
+    memcpy(out, "ID3", 3);
+    out[3] = 3; /* ID3v2.3 */
+    out[5] = (unsigned char)(footer ? 0x10 : 0x00);
+    out[6] = (unsigned char)((body >> 21) & 0x7F);
+    out[7] = (unsigned char)((body >> 14) & 0x7F);
+    out[8] = (unsigned char)((body >> 7) & 0x7F);
+    out[9] = (unsigned char)(body & 0x7F);
+}
+
+/*
+ * A cover art blob: 300 KB of JPEG-ish bytes with *single* 0xFF 0xFB sync
+ * words sprinkled in, exactly the shape that used to stop the probe.
+ */
+static unsigned char *make_cover_art(unsigned body, unsigned *out_len) {
+    unsigned char *bytes = (unsigned char *)malloc(body);
+    unsigned at;
+
+    if (bytes == NULL) {
+        return NULL;
+    }
+    memset(bytes, 0x5A, body);
+    for (at = 0; at + 4 < body; at += 997) {
+        bytes[at] = 0xFF;
+        bytes[at + 1] = 0xFB;
+        bytes[at + 2] = 0x90;
+        bytes[at + 3] = 0x00;
+    }
+    *out_len = body;
+    return bytes;
+}
+
+/* tag || payload, written to out_path. */
+static int write_tagged(const unsigned char *tag, size_t tag_len,
+                        const char *payload_path, const char *out_path) {
+    size_t payload_len = 0;
+    unsigned char *payload = test_read_file(payload_path, &payload_len);
+    unsigned char *all;
+    int ok;
+
+    if (payload == NULL || payload_len == 0) {
+        free(payload);
+        return 0;
+    }
+    all = (unsigned char *)malloc(tag_len + payload_len);
+    if (all == NULL) {
+        free(payload);
+        return 0;
+    }
+    memcpy(all, tag, tag_len);
+    memcpy(all + tag_len, payload, payload_len);
+    ok = test_write_file(out_path, all, tag_len + payload_len) == 0;
+    free(all);
+    free(payload);
+    return ok;
+}
+
+static void test_300kb_id3_cover(void) {
+    enum { k_cover = 300000 };
+    char tone[1024];
+    char tagged[1024];
+    char out_path[1024];
+    unsigned char *cover = NULL;
+    unsigned char *tag = NULL;
+    unsigned char *first = NULL;
+    unsigned cover_len = 0;
+    size_t first_len = 0;
+    gtt_stream *in = NULL;
+    gtt_error err;
+    gtt_audio_info info;
+    gtt_audio_info prefix;
+    gtt_audio_info cover_only;
+    gtt_convert_report report;
+    gtt_status status;
+    decoded out;
+    int64_t size = 0;
+
+    gtt_error_clear(&err);
+    join_path(tone, sizeof(tone), test_tmpdir(), "wegz-tone.mp3");
+    join_path(tagged, sizeof(tagged), test_tmpdir(), "wegz.mp3");
+    join_path(out_path, sizeof(out_path), test_tmpdir(), "wegz-out.mp3");
+
+    CHECK(make_tone_mp3(tone, 44100, 2, 3.0, 128));
+    cover = make_cover_art(k_cover, &cover_len);
+    CHECK(cover != NULL);
+    if (cover == NULL) {
+        return;
+    }
+    tag = (unsigned char *)malloc(10u + cover_len);
+    CHECK(tag != NULL);
+    if (tag == NULL) {
+        free(cover);
+        return;
+    }
+    put_id3_header(tag, cover_len, 0);
+    memcpy(tag + 10, cover, cover_len);
+
+    /* The cover art alone must not be taken for audio. */
+    memset(&cover_only, 0, sizeof(cover_only));
+    gtt_audio_probe(cover, cover_len, "cover.jpg", &cover_only);
+    CHECK_MSG(cover_only.has_frame == 0,
+              "a lone sync word inside the cover art was accepted");
+
+    CHECK(write_tagged(tag, 10u + cover_len, tone, tagged));
+
+    /* A 4 KiB prefix cannot know more: this is the old failure, documented. */
+    {
+        unsigned char head[4096];
+        FILE *f = fopen(tagged, "rb");
+        size_t got = f != NULL ? fread(head, 1, sizeof(head), f) : 0;
+        if (f != NULL) {
+            fclose(f);
+        }
+        memset(&prefix, 0, sizeof(prefix));
+        gtt_audio_probe(head, got, "wegz.mp3", &prefix);
+        CHECK_MSG(prefix.incomplete == 1,
+                  "a prefix inside the tag must be flagged incomplete");
+        CHECK_EQ_U64(prefix.id3_bytes, 10u + k_cover);
+        CHECK_EQ_U64(prefix.has_frame, 0);
+    }
+
+    /* The stream probe seeks past it and finds the real frames. */
+    CHECK(gtt_file_stream_open(tagged, GTT_OPEN_READ, &in, &err) == GTT_OK);
+    CHECK(gtt_stream_size(in, &size) == GTT_OK);
+    CHECK(gtt_audio_scan_stream(in, 0, (uint64_t)size, &info, &err) == GTT_OK);
+    CHECK_EQ_U64(info.kind, GTT_AUDIO_MP3);
+    CHECK_MSG(info.has_frame == 1, "no frame after the tag");
+    CHECK_EQ_U64(info.sample_rate, 44100);
+    CHECK_EQ_U64(info.channels, 2);
+    CHECK_EQ_U64(info.id3_bytes, 10u + k_cover);
+    CHECK_EQ_U64(info.id3_tags, 1);
+    gtt_stream_close(in);
+
+    /* And the conversion produces slot audio, not a copy of the tag. */
+    convert_file(tagged, out_path, 32000, 1, &report, &status);
+    CHECK_MSG(status == GTT_OK, "converting the tagged MP3 failed (%d)",
+              (int)status);
+    CHECK_EQ_U64(report.converted, 1);
+    CHECK_EQ_U64(report.source_id3_bytes, 10u + k_cover);
+    CHECK_EQ_U64(report.source_kind, GTT_AUDIO_MP3);
+    CHECK_MSG(measure_mp3(out_path, TONE_HZ, &out), "cannot decode the result");
+    CHECK_EQ_U64(out.rate, 32000);
+    CHECK_EQ_U64(out.channels, 1);
+    CHECK_MSG(fabs((double)out.samples / out.rate - 3.0) < 0.2,
+              "the result lasts %.3f s instead of 3.0 s",
+              (double)out.samples / out.rate);
+    CHECK_MSG(fabs(out.crossings_hz - TONE_HZ) < 5.0,
+              "pitch came out at %.1f Hz", out.crossings_hz);
+
+    /* The output carries no tag at all: the game starts on audio. */
+    first = test_read_file(out_path, &first_len);
+    CHECK(first != NULL && first_len > 4);
+    if (first != NULL) {
+        CHECK_MSG(memcmp(first, "ID3", 3) != 0,
+                  "the converted payload still starts with ID3");
+    }
+    free(first);
+    free(tag);
+    free(cover);
+}
+
+static void test_stacked_id3_tags(void) {
+    enum { k_body = 4096 };
+    char tone[1024];
+    char tagged[1024];
+    char out_path[1024];
+    unsigned char first_tag[10 + k_body];
+    unsigned char second_tag[10 + k_body];
+    unsigned char *both;
+    const size_t both_len = sizeof(first_tag) + sizeof(second_tag) + 10u;
+    gtt_stream *in = NULL;
+    gtt_error err;
+    gtt_audio_info info;
+    gtt_convert_report report;
+    gtt_status status;
+    int64_t size = 0;
+
+    gtt_error_clear(&err);
+    join_path(tone, sizeof(tone), test_tmpdir(), "stack-tone.mp3");
+    join_path(tagged, sizeof(tagged), test_tmpdir(), "stacked.mp3");
+    join_path(out_path, sizeof(out_path), test_tmpdir(), "stacked-out.mp3");
+    CHECK(make_tone_mp3(tone, 44100, 1, 1.0, 96));
+
+    put_id3_header(first_tag, k_body, 0);
+    memset(first_tag + 10, 0x21, k_body);
+    /* The second tag sets the footer flag: 10 header + body + 10 footer. */
+    put_id3_header(second_tag, k_body, 1);
+    memset(second_tag + 10, 0x42, k_body);
+    both = (unsigned char *)calloc(1, both_len);
+    CHECK(both != NULL);
+    if (both == NULL) {
+        return;
+    }
+    memcpy(both, first_tag, sizeof(first_tag));
+    memcpy(both + sizeof(first_tag), second_tag, sizeof(second_tag));
+    CHECK(write_tagged(both, both_len, tone, tagged));
+
+    CHECK(gtt_file_stream_open(tagged, GTT_OPEN_READ, &in, &err) == GTT_OK);
+    CHECK(gtt_stream_size(in, &size) == GTT_OK);
+    CHECK(gtt_audio_scan_stream(in, 0, (uint64_t)size, &info, &err) == GTT_OK);
+    CHECK_EQ_U64(info.id3_tags, 2);
+    CHECK_EQ_U64(info.id3_bytes, both_len);
+    CHECK_MSG(info.has_frame == 1, "frames not found after stacked tags");
+    CHECK_EQ_U64(info.channels, 1);
+    gtt_stream_close(in);
+
+    convert_file(tagged, out_path, 32000, 1, &report, &status);
+    CHECK(status == GTT_OK);
+    CHECK_EQ_U64(report.source_id3_bytes, both_len);
+    free(both);
+}
+
+static void test_disguised_containers(void) {
+    static const struct {
+        const char *name;
+        const char *file;
+        gtt_audio_kind kind;
+        const char *label;
+        unsigned char bytes[12];
+        size_t len;
+    } cases[] = {
+        {"m4a", "wegz-m4a.mp3", GTT_AUDIO_M4A, "M4A/MP4",
+         {0x00, 0x00, 0x00, 0x20, 'f', 't', 'y', 'p', 'M', '4', 'A', ' '},
+         12},
+        {"webm", "wegz-webm.mp3", GTT_AUDIO_WEBM, "WebM/Matroska",
+         {0x1A, 0x45, 0xDF, 0xA3, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+          0x00},
+         12},
+        {"ogg", "wegz-ogg.mp3", GTT_AUDIO_OGG, "OGG",
+         {'O', 'g', 'g', 'S', 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
+         12},
+        {"flac", "wegz-flac.mp3", GTT_AUDIO_FLAC, "FLAC",
+         {'f', 'L', 'a', 'C', 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x00,
+          0x00},
+         12},
+        {"adts", "wegz-aac.mp3", GTT_AUDIO_AAC, "AAC (ADTS)",
+         {0xFF, 0xF1, 0x50, 0x80, 0x00, 0x1F, 0xFC, 0x00, 0x00, 0x00, 0x00,
+          0x00},
+         12},
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char path[1024];
+        unsigned char blob[1024];
+        gtt_stream *in = NULL;
+        gtt_audio_info info;
+        gtt_error err;
+        int64_t size = 0;
+        gtt_status st;
+
+        gtt_error_clear(&err);
+        join_path(path, sizeof(path), test_tmpdir(), cases[i].file);
+        memset(blob, 0x5A, sizeof(blob));
+        memcpy(blob, cases[i].bytes, cases[i].len);
+        CHECK(test_write_file(path, blob, sizeof(blob)) == 0);
+
+        CHECK(gtt_file_stream_open(path, GTT_OPEN_READ, &in, &err) == GTT_OK);
+        CHECK(gtt_stream_size(in, &size) == GTT_OK);
+        CHECK(gtt_audio_scan_stream(in, 0, (uint64_t)size, &info, &err) ==
+              GTT_OK);
+        gtt_stream_close(in);
+        CHECK_MSG(info.kind == cases[i].kind, "%s: detected kind %d",
+                  cases[i].name, (int)info.kind);
+        CHECK_MSG(strcmp(gtt_audio_kind_name(info.kind), cases[i].label) == 0,
+                  "%s: kind name is '%s'", cases[i].name,
+                  gtt_audio_kind_name(info.kind));
+        CHECK_EQ_U64(info.has_frame, 0);
+
+        /* A disguised file is named, not installed as raw bytes. */
+        st = convert_expecting_failure(path, &err);
+        CHECK_MSG(st == GTT_ERR_FORMAT, "%s: convert returned %d",
+                  cases[i].name, (int)st);
+        CHECK_MSG(strstr(err.message, cases[i].label) != NULL,
+                  "%s: message '%s' does not name the container",
+                  cases[i].name, err.message);
+    }
+}
+
+/* ---------------------------------------------------------------- wav */
+
+static void put_le32(unsigned char *p, uint32_t v) {
+    p[0] = (unsigned char)(v & 0xFF);
+    p[1] = (unsigned char)((v >> 8) & 0xFF);
+    p[2] = (unsigned char)((v >> 16) & 0xFF);
+    p[3] = (unsigned char)((v >> 24) & 0xFF);
+}
+
+/* 16-bit PCM tone, so a `.wav` input reaches the encoder as real audio. */
+static int make_wav_tone(const char *path, int rate, int channels,
+                         double seconds) {
+    uint32_t frames = (uint32_t)(seconds * (double)rate);
+    uint32_t data = frames * (uint32_t)channels * 2u;
+    unsigned char head[44];
+    FILE *f;
+    uint32_t i;
+
+    memset(head, 0, sizeof(head));
+    memcpy(head, "RIFF", 4);
+    put_le32(head + 4, 36u + data);
+    memcpy(head + 8, "WAVEfmt ", 8);
+    put_le32(head + 16, 16);
+    head[20] = 1; /* PCM */
+    head[22] = (unsigned char)channels;
+    put_le32(head + 24, (uint32_t)rate);
+    put_le32(head + 28, (uint32_t)(rate * channels * 2));
+    head[32] = (unsigned char)(channels * 2);
+    head[34] = 16;
+    memcpy(head + 36, "data", 4);
+    put_le32(head + 40, data);
+
+    f = fopen(path, "wb");
+    if (f == NULL) {
+        return 0;
+    }
+    if (fwrite(head, 1, sizeof(head), f) != sizeof(head)) {
+        fclose(f);
+        return 0;
+    }
+    for (i = 0; i < frames; i++) {
+        int16_t v = (int16_t)(9000.0 *
+                              sin(2.0 * M_PI * TONE_HZ * (double)i / (double)rate));
+        int c;
+        for (c = 0; c < channels; c++) {
+            if (fwrite(&v, sizeof(v), 1, f) != 1) {
+                fclose(f);
+                return 0;
+            }
+        }
+    }
+    fclose(f);
+    return 1;
+}
+
+static void test_wav_becomes_slot_audio(void) {
+    char in_path[1024];
+    char out_path[1024];
+    gtt_convert_report report;
+    gtt_status status;
+    decoded out;
+    gtt_audio_info info;
+    gtt_stream *in = NULL;
+    gtt_error err;
+    int64_t size = 0;
+
+    gtt_error_clear(&err);
+    join_path(in_path, sizeof(in_path), test_tmpdir(), "tone.wav");
+    join_path(out_path, sizeof(out_path), test_tmpdir(), "tone-wav-out.mp3");
+    CHECK(make_wav_tone(in_path, 44100, 2, 2.0));
+
+    CHECK(gtt_file_stream_open(in_path, GTT_OPEN_READ, &in, &err) == GTT_OK);
+    CHECK(gtt_stream_size(in, &size) == GTT_OK);
+    CHECK(gtt_audio_scan_stream(in, 0, (uint64_t)size, &info, &err) == GTT_OK);
+    gtt_stream_close(in);
+    CHECK_EQ_U64(info.kind, GTT_AUDIO_WAV);
+    CHECK_EQ_U64(info.sample_rate, 44100);
+    CHECK_EQ_U64(info.channels, 2);
+
+    convert_file(in_path, out_path, 32000, 1, &report, &status);
+    CHECK_MSG(status == GTT_OK, "WAV conversion failed (%d)", (int)status);
+    CHECK_EQ_U64(report.converted, 1);
+    CHECK_EQ_U64(report.source_kind, GTT_AUDIO_WAV);
+    CHECK_MSG(measure_mp3(out_path, TONE_HZ, &out), "cannot decode the result");
+    CHECK_EQ_U64(out.rate, 32000);
+    CHECK_EQ_U64(out.channels, 1);
+    CHECK_MSG(fabs((double)out.samples / out.rate - 2.0) < 0.2,
+              "the result lasts %.3f s instead of 2.0 s",
+              (double)out.samples / out.rate);
+    CHECK_MSG(fabs(out.crossings_hz - TONE_HZ) < 5.0,
+              "pitch came out at %.1f Hz", out.crossings_hz);
+}
+
+
 TEST_MAIN_BEGIN()
 RUN(test_44100_stereo_to_32k_mono);
 RUN(test_48000_stereo_to_32k_mono);
@@ -824,6 +1253,10 @@ RUN(test_fast_path_copies_untouched);
 RUN(test_fallback_target_is_32k_mono);
 RUN(test_estimate_is_close_to_the_result);
 RUN(test_errors);
+RUN(test_300kb_id3_cover);
+RUN(test_stacked_id3_tags);
+RUN(test_disguised_containers);
+RUN(test_wav_becomes_slot_audio);
     RUN(test_rate_labels);
 RUN(test_workspace_stays_small);
 #if defined(__linux__)

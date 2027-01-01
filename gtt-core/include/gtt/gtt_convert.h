@@ -65,7 +65,8 @@ typedef struct gtt_convert_report {
     int target_channels;
     int target_bitrate_kbps;
     int converted;          /* 0: the payload was copied as it came */
-    int unparsed;           /* 1: no MPEG frame found, payload copied raw */
+    int source_kind;        /* gtt_audio_kind of the input as detected */
+    uint64_t source_id3_bytes; /* leading ID3v2 bytes skipped by seeking */
 } gtt_convert_report;
 
 typedef void (*gtt_convert_progress_fn)(void *user, uint64_t done,
@@ -76,11 +77,16 @@ typedef void (*gtt_convert_progress_fn)(void *user, uint64_t done,
  * converting it to the target format. `out` receives bare MPEG frames: no ID3
  * tag and no Xing/LAME header frame, so the game's decoder starts on audio.
  *
- * Returns GTT_ERR_FORMAT when the payload has no decodable frame,
- * GTT_ERR_UNSUPPORTED for a target the encoder cannot produce (an odd rate, a
- * bitrate that does not exist for it) and GTT_ERR_IO on a write failure.
- * A WAV payload is copied unchanged with a warning: re-encoding it is not
- * supported, and refusing the whole install for a bonus file would be worse.
+ * Leading ID3v2 tags (of any size, including stacked ones and a footer) are
+ * skipped by seeking, so a 2 MB cover art costs two small reads and the frames
+ * reach the decoder directly.
+ *
+ * Returns GTT_ERR_FORMAT when the payload is not MP3/WAV (an M4A or WebM file
+ * renamed to .mp3 says so in the message) or has no decodable frame,
+ * GTT_ERR_UNSUPPORTED for an input or target the code cannot handle (an odd
+ * rate, a WAV format that is not PCM/float) and GTT_ERR_IO on a failure.
+ * Nothing is ever copied through unverified: a file the game cannot decode is
+ * reported, because installing it produces slow-motion playback.
  */
 gtt_status gtt_convert_stream(gtt_stream *in, uint64_t offset, uint64_t size,
                               gtt_stream *out, const gtt_convert_options *opts,

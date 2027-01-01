@@ -26,6 +26,7 @@
 #include "gtt/gtt_audio.h"
 #include "gtt_internal.h"
 #include "gtt_resample.h"
+#include "gtt_wav.h"
 #include "minimp3.h"
 #include "shine.h"
 
@@ -114,8 +115,8 @@ int gtt_convert_is_passthrough(const gtt_audio_info *info,
         opts = &defaults;
     }
     if (info->kind != GTT_AUDIO_MP3 || !info->has_frame) {
-        /* WAV and unparsable payloads are never re-encoded. */
-        return 1;
+        /* A WAV is decoded and re-encoded; anything else is refused. */
+        return 0;
     }
     return gtt_audio_matches(info, target_rate_of(opts),
                              target_channels_of(opts));
@@ -331,6 +332,21 @@ static gtt_status handle_pcm(convert_pipe *p, const int16_t *pcm, int in_ch,
     return st;
 }
 
+static gtt_status wav_sink(void *user, const int16_t *pcm, int channels,
+                           size_t frames, gtt_error *err) {
+    convert_pipe *p = (convert_pipe *)user;
+    gtt_status st;
+
+    p->report->samples += (uint64_t)frames;
+    p->report->input_frames++;
+    st = handle_pcm(p, pcm, channels, frames, err);
+    p->done += frames;
+    if (p->progress != NULL) {
+        p->progress(p->progress_user, p->done, p->total);
+    }
+    return st;
+}
+
 /* Skips a leading ID3v2 tag inside the buffer when the caller kept it. */
 static size_t skip_id3(const uint8_t *buf, size_t avail) {
     uint32_t tag;
@@ -501,23 +517,24 @@ gtt_status gtt_convert_stream(gtt_stream *in, uint64_t offset, uint64_t size,
     report->source_rate = info.sample_rate;
     report->source_channels = info.channels;
     report->source_bitrate_kbps = info.bitrate_kbps;
+    report->source_kind = (int)info.kind;
+    report->source_id3_bytes = info.id3_bytes;
 
-    if (info.kind != GTT_AUDIO_MP3 || !info.has_frame) {
-        report->unparsed = 1;
-        gtt_log(opts->log, opts->log_user, GTT_LOG_WARNING,
-                "cannot decode this payload (kind %d, frame %d); copying it "
-                "unchanged",
-                (int)info.kind, info.has_frame);
-        buf = (uint8_t *)malloc(opts->buffer_size);
-        if (buf == NULL) {
-            return gtt_error_set(err, GTT_ERR_OUT_OF_MEMORY, -1,
-                                 "out of memory");
-        }
-        st = copy_payload(in, offset, size, out, buf, opts->buffer_size,
-                          progress, progress_user, &report->output_bytes, err);
-        free(buf);
-        return st;
+    if (info.kind != GTT_AUDIO_MP3 && info.kind != GTT_AUDIO_WAV) {
+        /* Never install bytes the game cannot decode: that is what produced a
+         * track playing in slow motion. */
+        return gtt_error_set(err, GTT_ERR_FORMAT, -1,
+                             "the file is %s, not MP3 or WAV",
+                             gtt_audio_kind_name(info.kind));
     }
+    if (info.kind == GTT_AUDIO_MP3 && !info.has_frame) {
+        return gtt_error_set(err, GTT_ERR_FORMAT, -1,
+                             "no MPEG frame after %llu bytes of ID3 tag",
+                             (unsigned long long)info.id3_bytes);
+    }
+    /* The tag is skipped by seeking, so its size never reaches a buffer. */
+    offset += info.id3_bytes;
+    size -= info.id3_bytes;
     if (gtt_convert_is_passthrough(&info, opts)) {
         buf = (uint8_t *)malloc(opts->buffer_size);
         if (buf == NULL) {
@@ -601,7 +618,28 @@ gtt_status gtt_convert_stream(gtt_stream *in, uint64_t offset, uint64_t size,
         goto cleanup;
     }
 
-    st = run_conversion(in, offset, size, &pipe, buf, opts->buffer_size, err);
+    if (info.kind == GTT_AUDIO_WAV) {
+        gtt_wav_info wav;
+        st = gtt_wav_scan(in, offset, size, &wav, err);
+        if (st == GTT_OK) {
+            /* One decoder frame at a time: pcm/mapped/resample buffers are
+             * sized for MINIMP3_MAX_SAMPLES_PER_FRAME samples. */
+            size_t frames_max =
+                (size_t)MINIMP3_MAX_SAMPLES_PER_FRAME / (size_t)wav.channels;
+            size_t read = (size_t)wav.block_align * frames_max;
+            if (read > opts->buffer_size) {
+                read = opts->buffer_size;
+            }
+            pipe.total = wav.data_size;
+            st = gtt_wav_decode(in, &wav, wav_sink, &pipe, buf, read,
+                                pipe.pcm,
+                                (size_t)MINIMP3_MAX_SAMPLES_PER_FRAME, NULL,
+                                err);
+        }
+    } else {
+        st = run_conversion(in, offset, size, &pipe, buf, opts->buffer_size,
+                            err);
+    }
     if (st != GTT_OK) {
         goto cleanup;
     }

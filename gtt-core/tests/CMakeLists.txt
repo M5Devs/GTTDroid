@@ -6,6 +6,7 @@
 add_library(gtt_test_support STATIC
   gtt_test.c
   support/zip_builder.c
+  support/mp3_stub.c
   support/window_stream.c
 )
 target_link_libraries(gtt_test_support PUBLIC gtt_core)
@@ -56,6 +57,7 @@ gtt_add_test(gtt-test-window test_window.c)
 gtt_add_test(gtt-test-obb test_obb.c)
 gtt_add_test(gtt-test-rebuild test_rebuild_dedup.c)
 gtt_add_test(gtt-test-convert test_convert.c)
+gtt_add_test(gtt-test-profile test_profile_obb.c)
 
 # Cross-checks against independent implementations (Python standard library).
 find_program(GTT_PYTHON3 NAMES python3 python)
@@ -76,4 +78,5 @@ endif()
 
 set_tests_properties(gtt-test-crc32 gtt-test-io gtt-test-zip gtt-test-osw gtt-test-id3
                      gtt-test-window gtt-test-obb gtt-test-rebuild gtt-test-convert
+                     gtt-test-profile
   PROPERTIES TIMEOUT 300)

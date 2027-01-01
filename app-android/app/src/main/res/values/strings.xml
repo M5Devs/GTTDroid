@@ -200,6 +200,8 @@
     <string name="track_ready">Ready</string>
     <string name="track_cleaned">Auto-cleaned (ID3)</string>
     <string name="track_unreadable">Unreadable file</string>
+    <string name="track_not_mp3">%1$s, not MP3 — convert it first</string>
+    <string name="track_no_frames">No audio data (ID3 tag only)</string>
     <string name="tracks_cleaned_note">%1$d files carry ID3 tags that will be removed automatically.</string>
     <string name="game_access_title">Allow access to the game folder</string>
     <string name="game_access_body">Android 11+ hides Android/data. Pick Android/data/com.rockstargames.gtasa/files once and GTTDroid can install the station.</string>

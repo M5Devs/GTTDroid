@@ -14,6 +14,7 @@
 #include "gtt/gtt_osw.h"
 #include "gtt_internal.h"
 #include "gtt_test.h"
+#include "support/mp3_stub.h"
 #include "osw/gtt_audio.h"
 #include "support/zip_builder.h"
 
@@ -58,15 +59,7 @@ static size_t make_wav(unsigned char *buf, size_t data_len, int channels) {
 }
 
 static size_t make_mp3(unsigned char *buf, size_t len, int mono) {
-    size_t i;
-    buf[0] = 0xFF;
-    buf[1] = 0xFB; /* MPEG-1 Layer III */
-    buf[2] = 0x90; /* 128 kbit/s, 44.1 kHz */
-    buf[3] = (unsigned char)(mono ? 0xC0 : 0x00);
-    for (i = 4; i < len; i++) {
-        buf[i] = (unsigned char)((i * 7) & 0xFF);
-    }
-    return len;
+    return gtt_test_mp3_frames(buf, len, mono);
 }
 
 static void write_rel(const char *dir, const char *rel, const void *data,

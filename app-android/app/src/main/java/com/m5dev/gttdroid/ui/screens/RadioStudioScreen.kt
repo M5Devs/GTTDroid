@@ -53,6 +53,7 @@ import com.m5dev.gttdroid.data.PathStatus
 import com.m5dev.gttdroid.data.RadioInstaller
 import com.m5dev.gttdroid.data.launchSafe
 import com.m5dev.gttdroid.domain.AudioFormat
+import com.m5dev.gttdroid.domain.AudioIssue
 import com.m5dev.gttdroid.domain.AudioMatch
 import com.m5dev.gttdroid.domain.AudioTarget
 import com.m5dev.gttdroid.domain.GTA_STATIONS
@@ -60,6 +61,7 @@ import com.m5dev.gttdroid.domain.StationAudioProfile
 import com.m5dev.gttdroid.domain.TrackState
 import com.m5dev.gttdroid.domain.formatBytes
 import com.m5dev.gttdroid.domain.ltr
+import com.m5dev.gttdroid.domain.problem
 import com.m5dev.gttdroid.domain.stationOrDefault
 import com.m5dev.gttdroid.ui.components.Banner
 import com.m5dev.gttdroid.ui.components.KeyValueRow
@@ -705,11 +707,31 @@ private fun TrackItem(
                     positive = true,
                 )
                 TrackState.UNREADABLE -> StatusPill(
-                    text = stringResource(R.string.track_unreadable),
+                    text = unreadableLabel(row),
                     positive = false,
                 )
             }
         }
+    }
+}
+
+/**
+ * Why this track cannot be installed, in the words the user needs: the
+ * container it really is, or that its payload holds no frame at all.
+ */
+@Composable
+private fun unreadableLabel(row: TrackRow): String {
+    return when (row.probe?.problem(row.info.name)) {
+        AudioIssue.NO_FRAME -> stringResource(R.string.track_no_frames)
+        AudioIssue.NOT_AUDIO -> {
+            val container = row.probe?.kindName?.takeIf { it.isNotBlank() }
+            if (container == null) {
+                stringResource(R.string.track_unreadable)
+            } else {
+                stringResource(R.string.track_not_mp3, container)
+            }
+        }
+        else -> stringResource(R.string.track_unreadable)
     }
 }
 

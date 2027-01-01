@@ -61,6 +61,7 @@ set(GTT_SOURCES
   src/osw/gtt_osw_rebuild.c
   src/osw/gtt_osw_profile.c
   src/audio/gtt_resample.c
+  src/audio/gtt_wav.c
   src/audio/gtt_convert.c
   src/audio/gtt_minimp3.c
 )

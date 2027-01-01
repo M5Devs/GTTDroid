@@ -200,6 +200,28 @@ static gtt_status track_range(const gtt_file_item *track,
     return st;
 }
 
+/*
+ * A track the converter cannot turn into slot audio must stop the rebuild with
+ * the file's name: installing bytes the game cannot decode is what made a
+ * track play in slow motion.
+ */
+static gtt_status check_convertible(const gtt_file_item *track,
+                                    const gtt_audio_info *info,
+                                    gtt_error *err) {
+    if (info->kind != GTT_AUDIO_MP3 && info->kind != GTT_AUDIO_WAV) {
+        return gtt_error_set(err, GTT_ERR_FORMAT, -1,
+                             "'%s' is a %s file, not MP3 or WAV",
+                             track->rel_path, gtt_audio_kind_name(info->kind));
+    }
+    if (info->kind == GTT_AUDIO_MP3 && !info->has_frame) {
+        return gtt_error_set(
+            err, GTT_ERR_FORMAT, -1,
+            "'%s' has no MPEG frame after %llu bytes of ID3 tag",
+            track->rel_path, (unsigned long long)info->id3_bytes);
+    }
+    return GTT_OK;
+}
+
 /* Streams one track (minus ID3 tags) to osw_out, converted when needed. */
 static gtt_status write_track(const char *tracks_dir,
                               const gtt_file_item *track,
@@ -227,6 +249,13 @@ static gtt_status write_track(const char *tracks_dir,
             if (st == GTT_OK) {
                 *out_size = (uint32_t)report.output_bytes;
                 *out_converted = report.converted;
+            } else if (st == GTT_ERR_FORMAT || st == GTT_ERR_UNSUPPORTED ||
+                       st == GTT_ERR_TRUNCATED) {
+                /* Keep the reason, add which file it belongs to. */
+                char reason[GTT_ERROR_MESSAGE_MAX];
+                snprintf(reason, sizeof(reason), "%s", err->message);
+                st = gtt_error_set(err, st, (int64_t)range.audio_offset,
+                                   "'%s': %s", track->rel_path, reason);
             }
         } else {
             st = gtt_id3_copy_audio(file, osw_out, &range, buf,
@@ -260,6 +289,9 @@ static gtt_status track_size_only(const char *tracks_dir,
             gtt_audio_info info;
             st = gtt_audio_scan_stream(file, range.audio_offset,
                                        range.audio_size, &info, err);
+            if (st == GTT_OK) {
+                st = check_convertible(track, &info, err);
+            }
             if (st == GTT_OK) {
                 uint64_t bytes = gtt_convert_estimate_bytes(
                     &info, range.audio_size, cv);

@@ -34,6 +34,7 @@ typedef struct gtt_id3_range {
     uint32_t trailing_bytes;  /* ID3v1 / TAG+ removed */
     int has_v2;               /* a well formed ID3v2 tag was found */
     int has_v1;               /* a 128 byte ID3v1 trailer was found */
+    uint32_t tags_seen;       /* leading ID3v2 tags skipped (stacked tags) */
 } gtt_id3_range;
 
 /*

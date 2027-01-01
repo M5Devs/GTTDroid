@@ -200,6 +200,8 @@
     <string name="track_ready">جاهز</string>
     <string name="track_cleaned">نُظّف تلقائيًا (ID3)</string>
     <string name="track_unreadable">ملف غير مقروء</string>
+    <string name="track_not_mp3">%1$s وليس MP3 — حوّله أولاً</string>
+    <string name="track_no_frames">لا توجد بيانات صوتية (وسم ID3 فقط)</string>
     <string name="tracks_cleaned_note">%1$d ملفات تحمل وسوم ID3 ستُزال تلقائيًا.</string>
     <string name="game_access_title">اسمح بالوصول إلى مجلد اللعبة</string>
     <string name="game_access_body">يخفي أندرويد 11+ مجلد Android/data. اختر Android/data/com.rockstargames.gtasa/files مرة واحدة ليتمكن GTTDroid من تثبيت المحطة.</string>

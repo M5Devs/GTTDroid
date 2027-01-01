@@ -20,6 +20,7 @@
 #include "gtt/gtt_osw.h"
 #include "gtt_internal.h"
 #include "gtt_test.h"
+#include "support/mp3_stub.h"
 #include "support/zip_builder.h"
 
 #define FRAME_BYTES 256u
@@ -44,15 +45,8 @@ static void count_log(void *user, gtt_log_level level, const char *message) {
 }
 
 static size_t make_frames(unsigned char *buf, size_t len, unsigned char seed) {
-    size_t i;
-    buf[0] = 0xFF;
-    buf[1] = 0xFB;
-    buf[2] = 0x90;
-    buf[3] = 0xC0; /* mono */
-    for (i = 4; i < len; i++) {
-        buf[i] = (unsigned char)((i * 7 + seed) & 0xFF);
-    }
-    return len;
+    (void)seed;
+    return gtt_test_mp3_frames(buf, len, 1);
 }
 
 static size_t put_id3v2(unsigned char *buf, unsigned body_size, int footer) {

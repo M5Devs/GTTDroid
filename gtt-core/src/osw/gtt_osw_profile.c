@@ -82,6 +82,22 @@ gtt_status gtt_osw_detect_profile(gtt_osw *osw, uint64_t min_size,
         }
         memset(&info, 0, sizeof(info));
         gtt_audio_probe(buf, got, entry->name, &info);
+        if (info.incomplete && (uint64_t)entry->size > info.id3_bytes) {
+            /* A slot tagged with cover art: skip the tag and look again. */
+            uint64_t rest = (uint64_t)entry->size - info.id3_bytes;
+            size_t again = 0;
+            st = gtt_osw_read_entry(osw, entry, info.id3_bytes, buf,
+                                    rest < GTT_OSW_PROFILE_READ
+                                        ? (size_t)rest
+                                        : GTT_OSW_PROFILE_READ,
+                                    &again, err);
+            if (st != GTT_OK) {
+                break;
+            }
+            memset(&info, 0, sizeof(info));
+            gtt_audio_probe(buf, again, entry->name, &info);
+            info.has_id3 = 1;
+        }
         if (!info.has_frame || info.sample_rate <= 0 || info.channels <= 0) {
             continue;
         }

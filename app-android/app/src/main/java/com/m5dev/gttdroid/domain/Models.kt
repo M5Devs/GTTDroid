@@ -55,6 +55,10 @@ data class OsuEntryInfo(
 /**
  * Real problems only: ID3 tags are stripped while packing, so they are not
  * listed here and never turn a chip red.
+ *
+ * NOT_AUDIO and NO_FRAME are kept apart because the advice differs: a wrong
+ * container ("this is an M4A file, convert it") is not the same failure as an
+ * MP3 whose payload really holds no frame ("download it again").
  */
 enum class AudioIssue {
     NOT_AUDIO,
@@ -64,6 +68,14 @@ enum class AudioIssue {
     WAV_NOT_SFX,
 }
 
+/**
+ * What the native probe saw. The probe seeks past ID3v2 tags instead of
+ * reading a fixed prefix, so a downloader MP3 with a megabyte of cover art
+ * reports its real frames — and `id3Bytes` says how much was skipped.
+ *
+ * `kind` is [GttAudioKind]; `kindName` is the native label ("M4A/MP4", "OGG",
+ * ...) and is what the user is shown when the container is wrong.
+ */
 data class AudioProbe(
     val kind: Int,
     val channels: Int,
@@ -72,31 +84,41 @@ data class AudioProbe(
     val hasId3: Boolean,
     val isVbr: Boolean,
     val hasFrame: Boolean,
+    val id3Bytes: Long = 0,
+    val id3Tags: Int = 0,
+    val kindName: String = "",
 ) {
     val isMono: Boolean get() = channels == 1
+    val isMp3: Boolean get() = kind == GttAudioKind.MP3
+    val isWav: Boolean get() = kind == GttAudioKind.WAV
 
     /** Problems the game cares about (VBR is informational only). */
     fun issues(fileName: String): List<AudioIssue> {
         val issues = mutableListOf<AudioIssue>()
-        if (kind == 0) {
+        if (!isMp3 && !isWav) {
             issues += AudioIssue.NOT_AUDIO
             return issues
         }
         if (channels > 1) issues += AudioIssue.STEREO
-        if (kind == 1 && !hasFrame) issues += AudioIssue.NO_FRAME
+        if (isMp3 && !hasFrame) issues += AudioIssue.NO_FRAME
         if (isVbr) issues += AudioIssue.VBR
         val base = fileName.substringAfterLast('/')
-        if (kind == 2 && !base.startsWith("sound_", ignoreCase = true)) {
+        if (isWav && !base.startsWith("sound_", ignoreCase = true)) {
             issues += AudioIssue.WAV_NOT_SFX
         }
         return issues
     }
 
     companion object {
+        /**
+         * Parses `kind|channels|rate|kbps|has_id3|is_vbr|has_frame|id3_bytes|
+         * id3_tags|kind_name`. The last three are optional so a cached line
+         * from an older build still reads.
+         */
         fun parse(raw: String): AudioProbe? {
             val parts = raw.split('|')
-            if (parts.size < 6) return null
-            val values = parts.map { it.toIntOrNull() ?: return null }
+            if (parts.size < 7) return null
+            val values = parts.take(9).map { it.toIntOrNull() ?: return null }
             return AudioProbe(
                 kind = values[0],
                 channels = values[1],
@@ -104,10 +126,25 @@ data class AudioProbe(
                 bitrateKbps = values[3],
                 hasId3 = values[4] != 0,
                 isVbr = values[5] != 0,
-                hasFrame = if (values.size > 6) values[6] != 0 else values[1] > 0,
+                hasFrame = values[6] != 0,
+                id3Bytes = if (values.size > 7) values[7].toLong() else 0L,
+                id3Tags = if (values.size > 8) values[8] else 0,
+                kindName = parts.getOrNull(9)?.trim().orEmpty(),
             )
         }
     }
+}
+
+/** Native `gtt_audio_kind` values, in the order of the C enum. */
+object GttAudioKind {
+    const val UNKNOWN = 0
+    const val MP3 = 1
+    const val WAV = 2
+    const val M4A = 3
+    const val WEBM = 4
+    const val OGG = 5
+    const val FLAC = 6
+    const val AAC = 7
 }
 
 /** Result of packing a folder into .osw + .osw.idx. */

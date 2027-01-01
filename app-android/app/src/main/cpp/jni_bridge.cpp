@@ -1002,27 +1002,49 @@ Java_com_m5dev_gttdroid_native_GttNative_oswUnpack(
   return NewLongs(env, {count, total});
 }
 
+/*
+ * Probes a track by *seeking*, not by reading a prefix: a downloader MP3 can
+ * carry a megabyte of cover art before its first frame, and a fixed 4 KiB read
+ * used to call those files unreadable.
+ *
+ * Output, pipe separated: kind|channels|rate|kbps|has_id3|is_vbr|has_frame|
+ * id3_bytes|id3_tags|kind_name
+ */
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_m5dev_gttdroid_native_GttNative_audioProbe(JNIEnv *env, jobject, jint fd,
-                                                  jstring file_name) {
+                                                    jstring file_name) {
   if (fd < 0) {
     ThrowMessage(env, GTT_ERR_INVALID_ARGUMENT, "invalid file descriptor");
     return nullptr;
   }
-  unsigned char buffer[4096];
-  const ssize_t got = pread(fd, buffer, sizeof(buffer), 0);
-  if (got < 0) {
-    ThrowMessage(env, GTT_ERR_IO, "cannot read the audio header");
+  (void)file_name;
+  gtt_error err{};
+  gtt_stream *stream = FdStreamOpen(fd, false, nullptr, nullptr, &err);
+  if (stream == nullptr) {
+    ThrowGtt(env, err);
     return nullptr;
   }
-  const std::string name = ToStd(env, file_name);
+  int64_t size = 0;
+  gtt_status status = gtt_stream_size(stream, &size);
   gtt_audio_info info{};
-  gtt_audio_probe(buffer, static_cast<size_t>(got), name.c_str(), &info);
+  if (status == GTT_OK && size > 0) {
+    status = gtt_audio_scan_stream(stream, 0, static_cast<uint64_t>(size),
+                                   &info, &err);
+  } else if (status == GTT_OK) {
+    status = gtt_error_set(&err, GTT_ERR_FORMAT, -1, "the file is empty");
+  }
+  gtt_stream_close(stream);
+  if (status != GTT_OK) {
+    ThrowGtt(env, err);
+    return nullptr;
+  }
   std::string out = Number(info.kind) + "|" + Number(info.channels) + "|" +
                     Number(info.sample_rate) + "|" + Number(info.bitrate_kbps) +
                     "|" + (info.has_id3 ? "1" : "0") + "|" +
                     (info.is_vbr ? "1" : "0") + "|" +
-                    (info.has_frame ? "1" : "0");
+                    (info.has_frame ? "1" : "0") + "|" +
+                    Number(static_cast<long long>(info.id3_bytes)) + "|" +
+                    Number(info.id3_tags) + "|" + gtt_audio_kind_name(info.kind);
   return env->NewStringUTF(out.c_str());
 }
 

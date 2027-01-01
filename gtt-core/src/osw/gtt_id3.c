@@ -59,32 +59,51 @@ gtt_status gtt_id3_scan(gtt_stream *in, uint64_t file_size, gtt_id3_range *out,
         return GTT_OK;
     }
 
-    st = gtt_stream_seek(in, 0, GTT_SEEK_SET);
-    if (st == GTT_OK) {
-        st = gtt_stream_read(in, head, sizeof(head), &got);
-    }
-    if (st != GTT_OK) {
-        return gtt_error_set(err, st, 0, "cannot read the ID3v2 header");
-    }
-    if (got == sizeof(head) && memcmp(head, "ID3", 3) == 0) {
+    /*
+     * Taggers that append instead of replacing leave several ID3v2 tags in a
+     * row; the game still receives bare frames only if all of them go.
+     */
+    for (;;) {
         uint64_t tag_size;
+
+        st = gtt_stream_seek(in, (int64_t)leading, GTT_SEEK_SET);
+        if (st == GTT_OK) {
+            st = gtt_stream_read(in, head, sizeof(head), &got);
+        }
+        if (st != GTT_OK) {
+            return gtt_error_set(err, st, (int64_t)leading,
+                                 "cannot read the ID3v2 header");
+        }
+        if (got < 4 || memcmp(head, "ID3", 3) != 0) {
+            break;
+        }
+        if (got < sizeof(head)) {
+            return gtt_error_set(err, GTT_ERR_TRUNCATED, (int64_t)leading,
+                                 "the ID3v2 header is cut short");
+        }
         if (head[3] == 0xFF || head[4] == 0xFF || !is_synchsafe(head + 6)) {
-            return gtt_error_set(err, GTT_ERR_FORMAT, 0,
+            return gtt_error_set(err, GTT_ERR_FORMAT, (int64_t)leading,
                                  "malformed ID3v2 header");
         }
         tag_size = (uint64_t)ID3V2_HEADER + synchsafe_to_u32(head + 6);
         if ((head[5] & 0x10u) != 0) {
             tag_size += ID3V2_FOOTER;
         }
-        if (tag_size > file_size) {
-            return gtt_error_set(err, GTT_ERR_FORMAT, 0,
+        if (tag_size > file_size - leading) {
+            return gtt_error_set(err, GTT_ERR_FORMAT, (int64_t)leading,
                                  "ID3v2 tag claims %llu bytes of a %llu byte "
                                  "file",
                                  (unsigned long long)tag_size,
-                                 (unsigned long long)file_size);
+                                 (unsigned long long)(file_size - leading));
         }
-        leading = tag_size;
+        leading += tag_size;
         out->has_v2 = 1;
+        if (out->tags_seen < 8) {
+            out->tags_seen += 1;
+        }
+        if (out->has_v2 && leading >= file_size) {
+            break;
+        }
     }
 
     if (file_size >= leading + ID3V1_TRAILER) {

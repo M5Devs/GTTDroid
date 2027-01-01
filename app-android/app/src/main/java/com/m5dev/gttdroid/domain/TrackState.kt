@@ -19,11 +19,23 @@ enum class TrackState {
 }
 
 fun trackState(probe: AudioProbe?): TrackState {
-    if (probe == null || probe.kind == 0) return TrackState.UNREADABLE
-    if (probe.kind == 2) return TrackState.READY
+    if (probe == null) return TrackState.UNREADABLE
+    if (probe.isWav) return TrackState.READY
+    /* Anything else (M4A, WebM, Ogg, FLAC, raw ADTS) is not installable. */
+    if (!probe.isMp3) return TrackState.UNREADABLE
     return when {
         !probe.hasFrame -> TrackState.UNREADABLE
         probe.hasId3 -> TrackState.AUTO_CLEANED
         else -> TrackState.READY
     }
+}
+
+/**
+ * The one thing the user has to do about an unreadable track, or null when
+ * the file is fine. A wrong container and a broken MP3 need different advice,
+ * so they are not collapsed into "Unreadable file".
+ */
+fun AudioProbe?.problem(fileName: String): AudioIssue? {
+    if (this == null) return AudioIssue.NOT_AUDIO
+    return issues(fileName).firstOrNull { it != AudioIssue.VBR }
 }

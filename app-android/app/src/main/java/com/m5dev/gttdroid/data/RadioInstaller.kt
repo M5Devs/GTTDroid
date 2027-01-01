@@ -412,7 +412,18 @@ class RadioInstaller(
     }
 
     /** STREAMS first, the SAF tree second, the OBB last. */
+    /**
+     * The station the game plays, for reading *and* for profiling.
+     *
+     * The OBB is tried first on purpose: `files/audio/STREAMS/<CODE>.osw` may
+     * already be our own output from an earlier Apply, and feeding that back
+     * in carries its drift forward (slots we rewrote, a format that shrank a
+     * step each time) until the game plays the track at the wrong speed. The
+     * local copy is only the fallback for phones where the OBB cannot be
+     * opened.
+     */
     private suspend fun openSource(code: String, obbUri: Uri?): Source? {
+        openFromObb(code, obbUri)?.let { return it }
         val file = stationFile(code)
         if (file != null) {
             val osw = openRead(file) ?: return null
@@ -429,7 +440,7 @@ class RadioInstaller(
                 return Source.Local(osw, idx)
             }
         }
-        return openFromObb(code, obbUri)
+        return null
     }
 
     private fun openRead(file: File): ParcelFileDescriptor? = runCatching {

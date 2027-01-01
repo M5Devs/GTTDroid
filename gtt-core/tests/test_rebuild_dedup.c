@@ -23,6 +23,7 @@
 #include "gtt/gtt_window.h"
 #include "gtt/gtt_zip.h"
 #include "gtt_test.h"
+#include "support/mp3_stub.h"
 #include "support/zip_builder.h"
 
 #define SLOTS 10u
@@ -30,16 +31,10 @@
 #define TRACK_FRAMES 4096u
 #define JINGLE_BYTES 512u
 
+/* Consecutive frames: the probe needs a matching successor to accept a sync. */
 static size_t make_frames(unsigned char *buf, size_t len, unsigned char seed) {
-    size_t i;
-    buf[0] = 0xFF;
-    buf[1] = 0xFB;
-    buf[2] = 0x90;
-    buf[3] = 0xC0; /* mono */
-    for (i = 4; i < len; i++) {
-        buf[i] = (unsigned char)((i * 7 + seed) & 0xFF);
-    }
-    return len;
+    (void)seed;
+    return gtt_test_mp3_frames(buf, len, 1);
 }
 
 static void write_rel(const char *dir, const char *name,
