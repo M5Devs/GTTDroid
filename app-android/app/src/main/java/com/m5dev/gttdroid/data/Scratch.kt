@@ -16,7 +16,7 @@ import java.io.File
  * A rebuilt station is 50-60 MB. On a 32 GB phone with 1.4 GB free, one
  * leftover copy is 4% of what is left, and the app used to keep several:
  * the SAF import tree, the selection links, `apply-*` archives, `*.osw.tmp`
- * next to the game, and `GTTDroid/out/*.bak`. All of it is scratch - the
+ * next to the game, and the `.bak` copies under `GTTDroid/out`. All of it is scratch - the
  * original always ships inside the OBB and the user's music is never copied
  * by us. So it is deleted as soon as the operation that made it ends, and
  * whatever a crash left behind is swept on the next start.
