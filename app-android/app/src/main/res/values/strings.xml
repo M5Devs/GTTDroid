@@ -52,6 +52,7 @@
     <string name="studio_path_label">Folder path</string>
     <string name="studio_pick_folder">Pick folder (SAF)</string>
     <string name="studio_scan">Scan</string>
+    <string name="studio_need_track">Select at least one track to install</string>
     <string name="studio_import_hint">SAF folders are copied to a temporary working copy; a direct path scans in place.</string>
     <string name="studio_track_count">%1$d tracks</string>
     <string name="studio_no_tracks">No .mp3/.wav/.ogg files found in this folder.</string>

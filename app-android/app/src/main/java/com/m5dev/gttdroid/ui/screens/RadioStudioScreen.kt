@@ -47,29 +47,34 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.m5dev.gttdroid.R
+import com.m5dev.gttdroid.data.AccessAction
 import com.m5dev.gttdroid.data.GamePaths
-import com.m5dev.gttdroid.data.RadioInstaller
 import com.m5dev.gttdroid.data.PathStatus
+import com.m5dev.gttdroid.data.RadioInstaller
 import com.m5dev.gttdroid.data.launchSafe
+import com.m5dev.gttdroid.domain.AudioFormat
+import com.m5dev.gttdroid.domain.AudioMatch
+import com.m5dev.gttdroid.domain.AudioTarget
 import com.m5dev.gttdroid.domain.GTA_STATIONS
+import com.m5dev.gttdroid.domain.StationAudioProfile
 import com.m5dev.gttdroid.domain.TrackState
 import com.m5dev.gttdroid.domain.formatBytes
 import com.m5dev.gttdroid.domain.ltr
 import com.m5dev.gttdroid.domain.stationOrDefault
 import com.m5dev.gttdroid.ui.components.Banner
 import com.m5dev.gttdroid.ui.components.KeyValueRow
+import com.m5dev.gttdroid.ui.components.LinkButton
 import com.m5dev.gttdroid.ui.components.LtrText
 import com.m5dev.gttdroid.ui.components.PathField
 import com.m5dev.gttdroid.ui.components.PrimaryButton
 import com.m5dev.gttdroid.ui.components.ProgressPanel
 import com.m5dev.gttdroid.ui.components.QuickPathPicks
-import com.m5dev.gttdroid.ui.components.SectionCard
 import com.m5dev.gttdroid.ui.components.SecondaryButton
+import com.m5dev.gttdroid.ui.components.SectionCard
 import com.m5dev.gttdroid.ui.components.StatusPill
+import com.m5dev.gttdroid.ui.components.StorageAccessCard
 import com.m5dev.gttdroid.vm.RadioStudioViewModel
 import com.m5dev.gttdroid.vm.TrackRow
-import com.m5dev.gttdroid.data.AccessAction
-import com.m5dev.gttdroid.ui.components.StorageAccessCard
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -555,7 +560,6 @@ private fun SuccessCard(
     }
 }
 
-@Composable
 @Composable
 private fun stageLabel(stage: RadioInstaller.Stage?, converting: Boolean = false): String? =
     when (stage) {

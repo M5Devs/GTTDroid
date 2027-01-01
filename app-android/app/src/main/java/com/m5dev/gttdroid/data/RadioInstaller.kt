@@ -11,8 +11,10 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import com.m5dev.gttdroid.domain.AudioTarget
 import com.m5dev.gttdroid.domain.InstallEstimate
 import com.m5dev.gttdroid.domain.ObbStationHit
+import com.m5dev.gttdroid.domain.StationAudioProfile
 import com.m5dev.gttdroid.domain.hasEnoughSpace
 import com.m5dev.gttdroid.native.GttError
 import com.m5dev.gttdroid.native.GttNative
@@ -678,6 +680,8 @@ class RadioInstaller(
                         idx.fd,
                         REPLACE_MIN_BYTES,
                         true,
+                        audioTarget.nativeRate,
+                        audioTarget.nativeChannels,
                         op,
                         listener,
                     )

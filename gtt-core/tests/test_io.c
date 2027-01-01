@@ -216,7 +216,13 @@ static void test_dir_collect_follows_file_links(void) {
     CHECK(test_write_file(real, "abc", 3) == 0);
     CHECK(symlink(real, link) == 0);
     CHECK(gtt_mkdir_parents(sub, &err) == GTT_OK);
-    (void)symlink(sub, dir_link);
+    /* Some filesystems refuse directory links; the walk must stay safe
+     * either way, so the result is assigned rather than ignored (glibc marks
+     * symlink() warn_unused_result, which a void cast does not silence). */
+    {
+        const int link_rc = symlink(sub, dir_link);
+        (void)link_rc;
+    }
 
     gtt_file_list_init(&list);
     CHECK(gtt_dir_collect(dir, &list, &err) == GTT_OK);

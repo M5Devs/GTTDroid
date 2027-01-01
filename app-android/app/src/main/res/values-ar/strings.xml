@@ -52,6 +52,7 @@
     <string name="studio_path_label">مسار المجلد</string>
     <string name="studio_pick_folder">اختر مجلدًا (SAF)</string>
     <string name="studio_scan">فحص</string>
+    <string name="studio_need_track">اختر مقطعاً واحداً على الأقل للتثبيت</string>
     <string name="studio_import_hint">تُنسخ مجلدات SAF إلى نسخة عمل مؤقتة؛ المسار المباشر يُفحص في مكانه.</string>
     <string name="studio_track_count">%1$d مقطوعات</string>
     <string name="studio_no_tracks">لا توجد ملفات \u2066.mp3/.wav/.ogg\u2069 في هذا المجلد.</string>

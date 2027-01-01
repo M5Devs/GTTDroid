@@ -542,6 +542,17 @@ static void test_workspace_stays_small(void) {
               (unsigned long long)gtt_convert_workspace_bytes());
 }
 
+/* AddressSanitizer maps a shadow region and pads every allocation, so VmHWM
+ * says nothing about the converter there: the number would be ASan's, not
+ * ours. The workspace and window sizes are still checked above. */
+#if defined(__SANITIZE_ADDRESS__)
+#define GTT_TEST_HAS_ASAN 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define GTT_TEST_HAS_ASAN 1
+#endif
+#endif
+
 #if defined(__linux__)
 static long peak_rss_kb(void) {
     FILE *f = fopen("/proc/self/status", "r");
@@ -566,6 +577,10 @@ static void test_peak_rss_is_flat(void) {
     int fds[2];
     pid_t pid;
 
+#ifdef GTT_TEST_HAS_ASAN
+    printf("  (skipped: AddressSanitizer inflates VmHWM)\n");
+    return;
+#endif
     join_path(in_path, sizeof(in_path), test_tmpdir(), "rss-in.mp3");
     join_path(out_path, sizeof(out_path), test_tmpdir(), "rss-out.mp3");
     /* 120 s of 44.1 kHz stereo: 21 MB of PCM if anyone buffered the track. */

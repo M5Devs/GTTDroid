@@ -19,14 +19,22 @@ import com.m5dev.gttdroid.data.PathReport
 import com.m5dev.gttdroid.data.Prefs
 import com.m5dev.gttdroid.data.RadioInstaller
 import com.m5dev.gttdroid.data.SafFiles
+import com.m5dev.gttdroid.data.ShizukuSupport
 import com.m5dev.gttdroid.data.Storage
+import com.m5dev.gttdroid.data.StorageAccess
+import com.m5dev.gttdroid.data.StorageMode
+import com.m5dev.gttdroid.data.StorageReport
+import com.m5dev.gttdroid.domain.AudioFormat
+import com.m5dev.gttdroid.domain.AudioMatch
 import com.m5dev.gttdroid.domain.AudioProbe
+import com.m5dev.gttdroid.domain.AudioTarget
 import com.m5dev.gttdroid.domain.DEFAULT_STATION_CODE
 import com.m5dev.gttdroid.domain.GTA_STATIONS
 import com.m5dev.gttdroid.domain.PackOutcome
 import com.m5dev.gttdroid.domain.RadioDiff
 import com.m5dev.gttdroid.domain.ScanReport
 import com.m5dev.gttdroid.domain.SpacePlan
+import com.m5dev.gttdroid.domain.StationAudioProfile
 import com.m5dev.gttdroid.domain.TrackInfo
 import com.m5dev.gttdroid.domain.TrackState
 import com.m5dev.gttdroid.domain.progressFraction
@@ -39,6 +47,7 @@ import com.m5dev.gttdroid.native.GttResult
 import com.m5dev.gttdroid.native.ProgressListener
 import com.m5dev.gttdroid.native.runGtt
 import com.m5dev.gttdroid.native.withNativeOp
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -47,11 +56,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import com.m5dev.gttdroid.data.StorageAccess
-import com.m5dev.gttdroid.data.StorageMode
-import com.m5dev.gttdroid.data.StorageReport
-import com.m5dev.gttdroid.data.ShizukuSupport
 
 data class TrackRow(
     val info: TrackInfo,
@@ -458,7 +462,11 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
             val tracksDir = tracksDirFor(state)
             if (tracksDir == null) {
                 _ui.update {
-                    it.copy(busy = false, error = "Select at least one track to install")
+                    it.copy(
+                        busy = false,
+                        error = getApplication<Application>()
+                            .getString(R.string.studio_need_track),
+                    )
                 }
                 return@launch
             }
