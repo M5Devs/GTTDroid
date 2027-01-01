@@ -91,7 +91,7 @@ class ModelsTest {
     fun audioProbeReadsTheExtraFields() {
         /* A downloader MP3 with 300 KB of cover art: the tag is skipped, the
          * frames are real, so the track is installable and only cleaned. */
-        val cover = AudioProbe.parse("1|2|44100|128|1|0|1|300010|1|MP3")!!
+        val cover = AudioProbe.parse("1|1|44100|128|1|0|1|300010|1|MP3")!!
         assertEquals(300_010L, cover.id3Bytes)
         assertEquals(1, cover.id3Tags)
         assertEquals("MP3", cover.kindName)
@@ -108,6 +108,11 @@ class ModelsTest {
         /* Tags and nothing else: a different failure, a different message. */
         val tagOnly = AudioProbe.parse("1|0|0|0|1|0|0|4096|1|MP3")!!
         assertEquals(AudioIssue.NO_FRAME, tagOnly.problem("broken.mp3"))
+
+        /* Stereo is fixed by the down-mix, so it never turns a chip red. */
+        val stereo = AudioProbe.parse("1|2|48000|192|0|0|1|0|0|MP3")!!
+        assertEquals(AudioIssue.STEREO, stereo.problem("track_01.mp3"))
+        assertEquals(TrackState.READY, trackState(stereo))
 
         assertEquals(AudioIssue.NOT_AUDIO, (null as AudioProbe?).problem("x.mp3"))
     }
