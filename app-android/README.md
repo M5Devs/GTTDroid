@@ -62,6 +62,35 @@ plugin writes as `gtt_radio.manifest`).
 * A successful pack stores the new manifest, so the next diff starts from the
   synced state.
 
+## Branding and launcher icon
+
+The `GTT` wordmark, the adaptive icon and the About-screen mark are all generated
+by [`tools/gen_logo.py`](../tools/gen_logo.py) from Pirata One (SIL OFL 1.1, see
+[`THIRD_PARTY.md`](../THIRD_PARTY.md)); no font binary is shipped or needed — the
+app only carries the resulting path data.
+
+| Resource | Role |
+|---|---|
+| `drawable/ic_launcher_background.xml` | solid `#0E1116`, the app's own `darkColorScheme.background` |
+| `drawable/ic_launcher_foreground.xml` | flat `#FFB74D` (`primary`) wordmark, inside the 66 dp safe circle |
+| `drawable/ic_launcher_monochrome.xml` | one-colour layer for Android 13+ themed icons |
+| `mipmap-anydpi-v26/ic_launcher[_round].xml` | `<adaptive-icon>` wiring the three layers |
+| `mipmap-anydpi/ic_launcher[_round].xml` | API 24-25 fallback (no adaptive icons there) |
+| `drawable/ic_gtt_mark.xml` | 40 × 24 dp mark beside the About title |
+
+Regenerate everything (all files are checked in, this is only needed after a
+geometry change):
+
+```
+uv venv /tmp/logoenv && uv pip install --python /tmp/logoenv/bin/python fonttools pillow
+/tmp/logoenv/bin/python tools/gen_logo.py --previews
+```
+
+The script fails the build of the artwork, not the app, if the letters get closer
+than the optical gap, if the ink leaves the 66 dp circle, or if a path uses a
+command outside the `MLHVQZ` subset. `docs/assets/ic-launcher-{512,48}-{circle,
+squircle}.png` are the resulting renders under both mask shapes.
+
 ## Package identity
 
 `applicationId` / `namespace` are `com.m5dev.gttdroid`; every Kotlin package, the

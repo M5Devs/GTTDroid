@@ -1,4 +1,11 @@
-# GTTDroid — Grand Theft Toolkit for Android
+<p align="center">
+  <a href="https://github.com/M5Devs/GTTDroid">
+    <img src="docs/assets/gtt_logo.svg" alt="GTTDroid" width="300">
+  </a>
+</p>
+
+<h1 align="center">Grand Theft Toolkit for Android</h1>
+<p align="center"><em>A modding toolkit for the Android releases of GTA: San Andreas</em></p>
 
 GTTDroid is a modding toolkit for the Android releases of *Grand Theft Auto: San Andreas*
 (and, later, other titles). It is split into small, independently useful pieces so the
@@ -153,6 +160,10 @@ generated at build time.
 decoding and shine (LGPL-2.0-or-later) for encoding -- both only used by the
 audio converter. Versions, upstream links and why those licenses are compatible
 with GPL-3.0 are in [`gtt-core/third_party/NOTICE.md`](gtt-core/third_party/NOTICE.md).
+
+The `GTT` wordmark and the launcher icon are outlines traced from **Pirata One**
+(SIL OFL 1.1) by `tools/gen_logo.py`; no font binary is shipped or needed. See
+[`THIRD_PARTY.md`](THIRD_PARTY.md).
 
 ## License
 
