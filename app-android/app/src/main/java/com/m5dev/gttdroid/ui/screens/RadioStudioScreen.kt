@@ -7,8 +7,10 @@
 
 package com.m5dev.gttdroid.ui.screens
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -31,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -39,6 +42,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.m5dev.gttdroid.R
@@ -63,6 +67,8 @@ import com.m5dev.gttdroid.ui.components.SecondaryButton
 import com.m5dev.gttdroid.ui.components.StatusPill
 import com.m5dev.gttdroid.vm.RadioStudioViewModel
 import com.m5dev.gttdroid.vm.TrackRow
+import com.m5dev.gttdroid.data.AccessAction
+import com.m5dev.gttdroid.ui.components.StorageAccessCard
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -96,6 +102,30 @@ fun RadioStudioScreen(vm: RadioStudioViewModel = viewModel()) {
     val gameTree = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree(),
     ) { uri -> uri?.let(vm::setGameTree) }
+    val requestStorage = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { vm.markPermissionAsked(); vm.refreshAccess() }
+
+    /* Coming back from Settings or Shizuku must re-check, or the card lies. */
+    LifecycleResumeEffect(Unit) {
+        vm.refreshAccess()
+        onPauseOrDispose { }
+    }
+
+    val grant: (AccessAction) -> Unit = { action ->
+        when (action) {
+            AccessAction.RUNTIME_PERMISSION -> {
+                vm.markPermissionAsked()
+                requestStorage.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            }
+            AccessAction.APP_SETTINGS -> vm.openAppSettings()
+            AccessAction.SHIZUKU_INSTALL -> vm.openShizukuInstall()
+            AccessAction.SHIZUKU_START -> vm.openShizukuApp()
+            AccessAction.SHIZUKU_PERMISSION -> vm.requestShizukuPermission()
+            AccessAction.SAF_TREE -> gameTree.launchSafe(null, vm::pickerFailed)
+            AccessAction.NONE -> Unit
+        }
+    }
 
     val station = stationOrDefault(ui.stationCode)
     val stationName = stringResource(station.nameRes)
@@ -131,19 +161,25 @@ fun RadioStudioScreen(vm: RadioStudioViewModel = viewModel()) {
             }
         }
 
+        if (ui.access == null || !ui.access!!.write.ok || ui.needsGameAccess) {
+            item {
+                StorageAccessCard(
+                    report = ui.access,
+                    mode = ui.mode,
+                    onGrant = grant,
+                    onOpenSettings = vm::openAppSettings,
+                    onPickTree = { gameTree.launchSafe(null, vm::pickerFailed) },
+                    onChooseMode = vm::chooseMode,
+                )
+            }
+        }
         if (ui.needsGameAccess) {
             item {
-                SectionCard(title = stringResource(R.string.game_access_title)) {
-                    Text(
-                        text = stringResource(R.string.game_access_body),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    SecondaryButton(
-                        text = stringResource(R.string.game_access_button),
-                        onClick = { gameTree.launchSafe(null, vm::pickerFailed) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                Text(
+                    text = stringResource(R.string.game_access_body),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
 
@@ -292,7 +328,8 @@ fun RadioStudioScreen(vm: RadioStudioViewModel = viewModel()) {
                     text = stringResource(R.string.apply_button, stationName),
                     onClick = vm::apply,
                     modifier = Modifier.fillMaxWidth(),
-                    enabled = ui.tracks.isNotEmpty() && !ui.busy && (ui.space?.ok != false),
+                    enabled = ui.tracks.isNotEmpty() && !ui.busy &&
+                        (ui.space?.ok != false) && (ui.mode != null || ui.access == null),
                 )
                 if (ui.busy) {
                     stageLabel(ui.stage)?.let { label ->
@@ -320,6 +357,11 @@ fun RadioStudioScreen(vm: RadioStudioViewModel = viewModel()) {
                 Banner(
                     text = when (failure) {
                         RadioInstaller.Failure.NO_ORIGINAL -> stringResource(R.string.err_no_original)
+                        RadioInstaller.Failure.PERMISSION ->
+                            stringResource(R.string.err_permission, Build.VERSION.SDK_INT)
+                        RadioInstaller.Failure.BLOCKED ->
+                            stringResource(R.string.err_blocked, Build.VERSION.SDK_INT)
+                        RadioInstaller.Failure.SHIZUKU -> stringResource(R.string.err_shizuku)
                         RadioInstaller.Failure.WRITE_FAILED -> stringResource(R.string.err_write_failed)
                         RadioInstaller.Failure.NO_SPACE -> stringResource(
                             R.string.err_no_space,
@@ -329,6 +371,22 @@ fun RadioStudioScreen(vm: RadioStudioViewModel = viewModel()) {
                     },
                     warning = true,
                 )
+            }
+        }
+        /* The exact target/OS/permission/errno lines, folded away by default. */
+        ui.diagnostics?.let { details ->
+            item {
+                var open by rememberSaveable { mutableStateOf(false) }
+                SecondaryButton(
+                    text = (if (open) "\u2212 " else "+ ") + stringResource(R.string.access_details),
+                    onClick = { open = !open },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (open) {
+                    SectionCard(title = stringResource(R.string.access_details)) {
+                        SelectionContainer { LtrText(text = details, maxLines = 40) }
+                    }
+                }
             }
         }
         ui.error?.let { message ->

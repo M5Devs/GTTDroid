@@ -24,6 +24,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.m5dev.gttdroid.data.StorageAccess
+import com.m5dev.gttdroid.data.StorageMode
+import com.m5dev.gttdroid.data.StorageReport
+import com.m5dev.gttdroid.data.Prefs
+import com.m5dev.gttdroid.data.AccessAction
 
 data class HomeUi(
     val version: String = "",
@@ -31,10 +36,15 @@ data class HomeUi(
     val freeBytes: Long = -1,
     val totalBytes: Long = -1,
     val shizuku: ShizukuState = ShizukuState.NOT_NEEDED,
+    val access: StorageReport? = null,
+    val mode: StorageMode? = null,
     val loading: Boolean = true,
-)
+) {
+    val accessAction: AccessAction get() = access?.action() ?: AccessAction.NONE
+}
 
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
+    private val prefs = Prefs(application)
     private val _ui = MutableStateFlow(HomeUi())
     val ui: StateFlow<HomeUi> = _ui.asStateFlow()
 
@@ -48,17 +58,32 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             val snapshot = withContext(Dispatchers.IO) {
                 val context = getApplication<Application>()
                 val base = context.filesDir.absolutePath
+                val report = StorageAccess.report(
+                    context,
+                    prefs.gameFilesUri?.let { android.net.Uri.parse(it) },
+                    prefs.storagePermissionAsked,
+                )
                 HomeUi(
                     version = runCatching { GttNative.version() }.getOrDefault(""),
                     game = GamePaths.detect(),
                     freeBytes = Storage.freeBytes(base),
                     totalBytes = Storage.totalBytes(base),
                     shizuku = ShizukuSupport.state(context),
+                    access = report,
+                    mode = report.preferred,
                     loading = false,
                 )
             }
             _ui.value = snapshot
         }
+    }
+
+    fun markPermissionAsked() {
+        prefs.storagePermissionAsked = true
+    }
+
+    fun openAppSettings() {
+        StorageAccess.openAppSettings(getApplication())
     }
 
     fun requestShizukuPermission() {

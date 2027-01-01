@@ -50,10 +50,34 @@ means renaming the native symbols too, otherwise every call fails with
 
 ## Storage access
 
-| Android | OBB / folder access | Notes |
+| Android | How a station reaches `Android/data/<game>/files/audio/STREAMS` | Notes |
 |---|---|---|
-| 7–10 | Direct paths with `READ/WRITE_EXTERNAL_STORAGE` | `requestLegacyExternalStorage` is set for Android 10. |
-| 11+ | SAF for user files; Shizuku for `Android/data` | Shizuku is optional, never bundled, and only used to write into the game folder. |
+| 7–9 | Direct path after the runtime grant | Legacy storage is the default below API 29. |
+| 10 (API 29) | Direct path after `WRITE_EXTERNAL_STORAGE` + `isExternalStorageLegacy()` | `requestLegacyExternalStorage="true"` is what keeps the flag true with `targetSdk = 35`; without the runtime grant the write is refused. |
+| 10 + OEM block (ColorOS) | Shizuku (if installed) or a SAF tree over `files/` | Some ROMs return `EACCES` on `Android/data` even with the grant. |
+| 11+ | Shizuku, or a SAF tree over `files/` | `Android/data` is hidden from app paths; Shizuku is optional and never bundled. |
+
+`StorageAccess.report()` reads the whole picture in one pass — `SDK_INT`,
+`isExternalStorageLegacy()`, the read/write grants, `mkdirs()` of the target,
+a one-byte `<CODE>.probe` write (deleted immediately, errno kept:
+`EACCES`/`EROFS`/`ENOSPC`/`EPERM`), Shizuku state and whether its shell really
+answers, and the persisted SAF tree. From that it picks `DIRECT`, `SHIZUKU` or
+`SAF` and the exact action the **Grant storage access** button must run
+(runtime permission → app settings when permanently denied → Shizuku
+install/start/grant → SAF picker). The same card is on the Home dashboard and
+above the Radio Studio install step, so both always agree, and it refreshes on
+`ON_RESUME` so returning from Settings is enough.
+
+Every write failure carries those lines as **Technical details** under the
+banner (copyable), and the install itself streams once into
+`<CODE>.osw.tmp` next to the destination — nothing is written unless the probe
+passed, so a blocked ROM cannot leave a half-written station behind.
+
+Permissions: `READ_EXTERNAL_STORAGE` (maxSdk 32), `WRITE_EXTERNAL_STORAGE`
+(maxSdk 29), `requestLegacyExternalStorage` for Android 10 direct paths, and
+`moe.shizuku.manager.permission.API_V23` (merged from the Shizuku client) plus
+a `<queries>` entry so the optional Shizuku app stays visible on Android 11+.
+The app posts no notifications, so `POST_NOTIFICATIONS` is not requested.
 
 Large files are never loaded into RAM: every engine call streams through a
 64 KB buffer over a duplicated file descriptor, and operations can be cancelled

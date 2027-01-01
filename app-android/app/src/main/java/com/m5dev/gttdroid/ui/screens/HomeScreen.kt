@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.m5dev.gttdroid.R
@@ -46,6 +47,12 @@ import com.m5dev.gttdroid.ui.components.SecondaryButton
 import com.m5dev.gttdroid.ui.components.StatusPill
 import com.m5dev.gttdroid.domain.ltr
 import com.m5dev.gttdroid.vm.HomeViewModel
+import com.m5dev.gttdroid.data.AccessAction
+import com.m5dev.gttdroid.ui.components.StorageAccessCard
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import com.m5dev.gttdroid.data.launchSafe
 
 @Composable
 fun HomeScreen(
@@ -56,6 +63,32 @@ fun HomeScreen(
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val game = ui.game
+    val requestStorage = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { vm.markPermissionAsked(); vm.refresh() }
+    val gameTree = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { vm.refresh() }
+
+    LifecycleResumeEffect(Unit) {
+        vm.refresh()
+        onPauseOrDispose { }
+    }
+
+    val grant: (AccessAction) -> Unit = { action ->
+        when (action) {
+            AccessAction.RUNTIME_PERMISSION -> {
+                vm.markPermissionAsked()
+                requestStorage.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            }
+            AccessAction.APP_SETTINGS -> vm.openAppSettings()
+            AccessAction.SHIZUKU_INSTALL -> vm.openShizukuInstall()
+            AccessAction.SHIZUKU_START -> vm.openShizukuApp()
+            AccessAction.SHIZUKU_PERMISSION -> vm.requestShizukuPermission()
+            AccessAction.SAF_TREE -> gameTree.launchSafe<android.net.Uri?>(null) { _ -> }
+            AccessAction.NONE -> Unit
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -153,6 +186,17 @@ fun HomeScreen(
                     )
                 }
             }
+        }
+
+        item {
+            StorageAccessCard(
+                report = ui.access,
+                mode = ui.mode,
+                onGrant = grant,
+                onOpenSettings = vm::openAppSettings,
+                onPickTree = { gameTree.launchSafe<android.net.Uri?>(null) { _ -> } },
+                onChooseMode = { _ -> /* home is read-only: Radio Studio picks */ },
+            )
         }
 
         item {

@@ -47,6 +47,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import com.m5dev.gttdroid.data.StorageAccess
+import com.m5dev.gttdroid.data.StorageMode
+import com.m5dev.gttdroid.data.StorageReport
+import com.m5dev.gttdroid.data.ShizukuSupport
 
 data class TrackRow(
     val info: TrackInfo,
@@ -78,6 +82,12 @@ data class StudioUi(
     val success: ApplySuccess? = null,
     val needsGameAccess: Boolean = false,
     val space: SpacePlan? = null,
+    /** What the OS allows right now; null until the first refresh. */
+    val access: StorageReport? = null,
+    /** How the archive will be placed; null = nothing usable yet. */
+    val mode: StorageMode? = null,
+    /** Target/OS/permission/mkdirs/errno lines for the expandable details. */
+    val diagnostics: String? = null,
     val outputPath: String? = null,
     val idxPath: String? = null,
     val backupPath: String? = null,
@@ -130,6 +140,7 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
         /* Drop our own stale scratch files before reporting free space. */
         job = viewModelScope.launch {
             installer.cleanStaleTemp()
+            refreshAccessNow()
             val plan = currentSpace(_ui.value)
             _ui.update { it.copy(space = plan) }
         }
@@ -335,6 +346,28 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
                 return@launch
             }
             val station = stationOrDefault(state.stationCode)
+            val access = state.access ?: run {
+                refreshAccessNow()
+                _ui.value.access
+            }
+            val mode = state.mode ?: access?.preferred
+            if (mode == null) {
+                /* Nothing can write yet: show the grant card, not a stacktrace. */
+                _ui.update {
+                    it.copy(
+                        busy = false,
+                        stage = null,
+                        error = null,
+                        errorKey = if (access?.needsRuntimePermission == true) {
+                            RadioInstaller.Failure.PERMISSION
+                        } else {
+                            RadioInstaller.Failure.BLOCKED
+                        },
+                        diagnostics = access?.details(),
+                    )
+                }
+                return@launch
+            }
             val space = currentSpace(state)
             _ui.update { it.copy(space = space) }
             if (!space.ok) {
@@ -361,6 +394,8 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
                     stage = RadioInstaller.Stage.EXTRACTING,
                     progress = 0f,
                     space = space,
+                    mode = mode,
+                    diagnostics = null,
                     needsGameAccess = false,
                 )
             }
@@ -369,6 +404,7 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
                     code = station.code,
                     tracksDir = state.sourcePath,
                     obbUri = prefs.obbUri?.let { Uri.parse(it) },
+                    mode = mode,
                     onStage = { stage -> _ui.update { it.copy(stage = stage) } },
                     onProgress = { done, total ->
                         _ui.update { it.copy(progress = progressFraction(done, total)) }
@@ -407,6 +443,7 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
                 } else {
                     _ui.value.space
                 }
+                refreshAccessNow()
                 _ui.update {
                     it.copy(
                         busy = false,
@@ -414,7 +451,11 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
                         progress = null,
                         error = null,
                         errorKey = error.failure,
-                        needsGameAccess = error.failure == RadioInstaller.Failure.WRITE_FAILED,
+                        diagnostics = error.diagnostics ?: it.access?.details(),
+                        needsGameAccess = error.failure == RadioInstaller.Failure.WRITE_FAILED ||
+                            error.failure == RadioInstaller.Failure.BLOCKED ||
+                            error.failure == RadioInstaller.Failure.PERMISSION ||
+                            error.failure == RadioInstaller.Failure.SHIZUKU,
                         space = plan,
                     )
                 }
@@ -429,6 +470,77 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
                 }
             }
         }
+    }
+
+    /**
+     * Re-reads permission/legacy/Shizuku/SAF state and picks a mode. Cheap
+     * enough to call on every resume: one mkdirs + a one-byte probe.
+     */
+    fun refreshAccess() {
+        viewModelScope.launch { refreshAccessNow() }
+    }
+
+    private suspend fun refreshAccessNow() {
+        val report = withContext(Dispatchers.IO) {
+            StorageAccess.report(
+                getApplication(),
+                prefs.gameFilesUri?.let(Uri::parse),
+                prefs.storagePermissionAsked,
+            )
+        }
+        val stored = prefs.storageMode?.let { name ->
+            runCatching { StorageMode.valueOf(name.uppercase()) }.getOrNull()
+        }
+        val mode = when {
+            stored == StorageMode.DIRECT && !report.write.ok -> report.preferred
+            stored != null -> stored
+            else -> report.preferred
+        }
+        _ui.update { it.copy(access = report, mode = mode) }
+    }
+
+    /** Remembers the user's choice between direct, Shizuku and SAF. */
+    fun chooseMode(mode: StorageMode) {
+        prefs.storageMode = mode.name
+        _ui.update { it.copy(mode = mode, errorKey = null, diagnostics = null) }
+    }
+
+    /** Call right before launching the runtime permission dialog. */
+    fun markPermissionAsked() {
+        prefs.storagePermissionAsked = true
+    }
+
+    fun requestShizukuPermission() {
+        ShizukuSupport.requestPermission()
+    }
+
+    fun openShizukuInstall() {
+        ShizukuSupport.openInstallPage(getApplication())
+    }
+
+    fun openShizukuApp() {
+        val context = getApplication<Application>()
+        val intent = context.packageManager.getLaunchIntentForPackage(ShizukuSupport.PACKAGE)
+        if (intent == null) {
+            ShizukuSupport.openInstallPage(context)
+            return
+        }
+        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(intent) }
+    }
+
+    fun openAppSettings() {
+        StorageAccess.openAppSettings(getApplication())
+        _ui.update {
+            it.copy(
+                errorKey = null,
+                message = getApplication<Application>().getString(R.string.access_settings_hint),
+            )
+        }
+    }
+
+    fun clearError() {
+        _ui.update { it.copy(errorKey = null, error = null, diagnostics = null) }
     }
 
     /** Removes the override (or puts the backed-up original back). */

@@ -9,6 +9,7 @@ package com.m5dev.gttdroid.data
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import com.m5dev.gttdroid.domain.InstallEstimate
 import com.m5dev.gttdroid.domain.ObbStationHit
@@ -46,13 +47,21 @@ class RadioInstaller(
 ) {
     enum class Stage { EXTRACTING, CLEANING, INSTALLING }
 
-    /** Reasons the UI turns into a localised sentence. */
-    enum class Failure { NO_ORIGINAL, WRITE_FAILED, NO_SPACE }
+    /**
+     * Reasons the UI turns into a localised sentence and, where it applies, a
+     * working "grant access" action:
+     * - PERMISSION: the runtime WRITE_EXTERNAL_STORAGE grant is missing (API <= 29)
+     * - BLOCKED: the ROM/Android refused `Android/data` even with the grant
+     * - SHIZUKU: the shell copy was attempted and failed
+     */
+    enum class Failure { NO_ORIGINAL, PERMISSION, BLOCKED, SHIZUKU, WRITE_FAILED, NO_SPACE }
 
     class InstallException(
         val failure: Failure,
         val neededBytes: Long = 0,
         val freeBytes: Long = 0,
+        /** Exact target/OS/permission/mkdirs/errno lines shown under the banner. */
+        val diagnostics: String? = null,
     ) : Exception(failure.name)
 
     data class InstallResult(
@@ -76,17 +85,38 @@ class RadioInstaller(
 
     private fun backupDir(code: String) = File(context.filesDir, "station_backup/$code")
 
-    /** True only for stations this app installed (backup marker present). */
-    fun isInstalled(code: String): Boolean = File(backupDir(code), "state.txt").isFile
+    /**
+     * Backup for the Shizuku path. The shell cannot be relied on to write into
+     * this app's private folder, but it can write to the app's own external
+     * folder, which is on the same volume as the game.
+     */
+    private fun shizukuBackupDir(code: String): File = File(
+        context.getExternalFilesDir(null) ?: context.filesDir,
+        "station_backup/$code",
+    )
 
-    /** Bytes a backup would cost on the SAF path, where it is a copy. */
+    /** True only for stations this app installed (backup marker present). */
+    fun isInstalled(code: String): Boolean =
+        File(backupDir(code), "state.txt").isFile ||
+            File(shizukuBackupDir(code), "state.txt").isFile
+
+    /**
+     * Bytes a backup would cost when the target cannot be written directly:
+     * the SAF and Shizuku paths both keep a copy.
+     */
     fun backupBytes(code: String): Long {
         if (streamsDir() != null) return 0L
-        val tree = treeUri() ?: return 0L
-        val osw = SafFiles.findUnder(context, tree, "$STREAMS_REL/$code.osw")
-            ?.let { SafFiles.size(context, it) } ?: 0L
-        val idx = SafFiles.findUnder(context, tree, "$STREAMS_REL/$code.osw.idx")
-            ?.let { SafFiles.size(context, it) } ?: 0L
+        val tree = treeUri()
+        if (tree != null) {
+            val osw = SafFiles.findUnder(context, tree, "$STREAMS_REL/$code.osw")
+                ?.let { SafFiles.size(context, it) } ?: 0L
+            val idx = SafFiles.findUnder(context, tree, "$STREAMS_REL/$code.osw.idx")
+                ?.let { SafFiles.size(context, it) } ?: 0L
+            if (osw + idx > 0L) return osw.coerceAtLeast(0L) + idx.coerceAtLeast(0L)
+        }
+        val target = StorageAccess.streamsDir()
+        val osw = File(target, "$code.osw").length()
+        val idx = File(target, "$code.osw.idx").length()
         return osw.coerceAtLeast(0L) + idx.coerceAtLeast(0L)
     }
 
@@ -125,11 +155,14 @@ class RadioInstaller(
      * @param tracksDir folder with the user's audio, already scanned.
      * @param obbUri user-picked OBB, used when the station file is not in
      *   STREAMS yet (Android 11+ cannot open `Android/obb` by path).
+     * @param mode how the archive reaches the game folder. The screen starts
+     *   from `StorageReport.preferred` and lets the user switch.
      */
     suspend fun apply(
         code: String,
         tracksDir: String,
         obbUri: Uri?,
+        mode: StorageMode,
         onStage: (Stage) -> Unit,
         onProgress: (Long, Long) -> Unit,
     ): InstallResult = withContext(Dispatchers.IO) {
@@ -138,82 +171,130 @@ class RadioInstaller(
             ?: throw InstallException(Failure.NO_ORIGINAL)
         /* Our own leftovers go first, so they cannot hide free space. */
         cleanStaleTemp()
-        val direct = streamsDir()
-        val tree = treeUri()
-        if (direct == null && tree == null) throw InstallException(Failure.WRITE_FAILED)
-        val free = Storage.freeBytes((direct ?: context.cacheDir).absolutePath)
-        val needed = estimate.totalBytes + if (direct == null) backupBytes(code) else 0L
+        val target = StorageAccess.streamsDir()
+        /* The game lives on the shared volume even when the path is blocked,
+         * so ask the volume, not our private folder. */
+        val free = listOf(
+            target.absolutePath,
+            "/storage/emulated/0",
+            context.filesDir.absolutePath,
+        ).map { Storage.freeBytes(it) }.firstOrNull { it > 0 } ?: -1L
+        val needed = estimate.totalBytes + if (mode != StorageMode.DIRECT) backupBytes(code) else 0L
         if (!hasEnoughSpace(free, needed)) {
             throw InstallException(Failure.NO_SPACE, needed, free)
         }
 
         val listener = ProgressListener { done, total -> onProgress(done, total) }
         try {
-            if (direct != null) {
-                installDirect(code, direct, tracksDir, obbUri, listener, onStage)
-            } else {
-                installTree(code, tree!!, tracksDir, obbUri, listener, onStage)
+            when (mode) {
+                StorageMode.DIRECT -> {
+                    /* Probe before rebuilding: a missing grant or a ROM block
+                     * must be a sentence, not a half-written archive. */
+                    val probe = StorageAccess.probe(target, "$code.probe")
+                    if (!probe.ok) throw writeBlocked(target, probe)
+                    installDirect(code, target, tracksDir, obbUri, listener, onStage)
+                }
+                StorageMode.SHIZUKU -> installShizuku(code, tracksDir, obbUri, listener, onStage)
+                StorageMode.SAF -> {
+                    val tree = treeUri() ?: throw writeBlocked(target, null)
+                    installTree(code, tree, tracksDir, obbUri, listener, onStage)
+                }
             }
         } catch (error: InstallException) {
             throw error
         } catch (error: Throwable) {
             ErrorCenter.report("Radio install", error)
-            throw InstallException(Failure.WRITE_FAILED)
+            throw InstallException(
+                Failure.WRITE_FAILED,
+                diagnostics = writeDiagnostics(target) + "\nexception=" +
+                    ErrorCenter.describe(error),
+            )
         }
     }
 
-    /** Copies the untouched originals back, or removes the files we created. */
+    /** The exact lines the user, or a bug report, needs to see. */
+    private fun writeDiagnostics(dir: File, probe: WriteProbe? = null): String = buildString {
+        appendLine("target=${dir.absolutePath}")
+        appendLine("sdk=${Build.VERSION.SDK_INT} legacy=${StorageAccess.isLegacyStorage()}")
+        appendLine(
+            "writePermission=${StorageAccess.hasPermission(context, StorageAccess.WRITE)}" +
+                " declared=${StorageAccess.declaresWrite(Build.VERSION.SDK_INT)}",
+        )
+        if (probe != null) appendLine(probe.describe())
+        appendLine("shizuku=${ShizukuSupport.state(context)} shell=${ShizukuSupport.shellReady()}")
+        appendLine("safTree=${treeUri() != null}")
+    }.trimEnd()
+
+    private fun writeBlocked(dir: File, probe: WriteProbe?): InstallException {
+        val sdk = Build.VERSION.SDK_INT
+        val missingGrant = sdk <= 29 && StorageAccess.declaresWrite(sdk) &&
+            !StorageAccess.hasPermission(context, StorageAccess.WRITE)
+        return InstallException(
+            if (missingGrant) Failure.PERMISSION else Failure.BLOCKED,
+            diagnostics = writeDiagnostics(dir, probe),
+        )
+    }
+
+    /**
+     * Copies the untouched originals back, or removes the files we created.
+     * Works for all three paths: direct, Shizuku and SAF.
+     */
     suspend fun restore(code: String): Boolean = withContext(Dispatchers.IO) {
-        val backup = backupDir(code)
+        val backup = listOf(backupDir(code), shizukuBackupDir(code))
+            .firstOrNull { File(it, "state.txt").isFile }
+            ?: return@withContext false
         val state = File(backup, "state.txt")
         val target = streamsDir()
+        val targetDir = StorageAccess.streamsDir()
         val tree = treeUri()
+        val shell = ShizukuSupport.shellReady()
         val oswRel = "$STREAMS_REL/$code.osw"
         val idxRel = "$STREAMS_REL/$code.osw.idx"
         try {
-            when {
-                state.isFile && state.readText().startsWith("backup") -> {
-                    val osw = File(backup, "$code.osw")
-                    val idx = File(backup, "$code.osw.idx")
-                    if (!osw.isFile) return@withContext false
-                    val ok = when {
-                        target != null -> {
-                            val a = moveOrCopy(osw, File(target, "$code.osw"))
-                            val b = !idx.isFile || moveOrCopy(idx, File(target, "$code.osw.idx"))
-                            a && b
+            val keptOriginal = state.readText().startsWith("backup")
+            val osw = File(backup, "$code.osw")
+            val idx = File(backup, "$code.osw.idx")
+            val ok = when {
+                keptOriginal && !osw.isFile -> false
+                keptOriginal -> when {
+                    target != null -> moveOrCopy(osw, File(target, "$code.osw")) &&
+                        (!idx.isFile || moveOrCopy(idx, File(target, "$code.osw.idx")))
+                    shell -> ShizukuSupport.copyFileVerified(
+                        osw.path,
+                        File(targetDir, "$code.osw").path,
+                    ) == null && (
+                        !idx.isFile || ShizukuSupport.copyFileVerified(
+                            idx.path,
+                            File(targetDir, "$code.osw.idx").path,
+                        ) == null
+                        )
+                    tree != null -> SafFiles.writeFileUnder(context, tree, oswRel, osw) &&
+                        if (idx.isFile) {
+                            SafFiles.writeFileUnder(context, tree, idxRel, idx)
+                        } else {
+                            SafFiles.deleteUnder(context, tree, idxRel)
                         }
-                        tree != null -> {
-                            val a = SafFiles.writeFileUnder(context, tree, oswRel, osw)
-                            val b = if (idx.isFile) {
-                                SafFiles.writeFileUnder(context, tree, idxRel, idx)
-                            } else {
-                                SafFiles.deleteUnder(context, tree, idxRel)
-                            }
-                            a && b
-                        }
-                        else -> false
-                    }
-                    if (ok) backup.deleteRecursively()
-                    ok
+                    else -> false
                 }
-                else -> {
+                else -> when {
                     /* No original existed: our files are the override. */
-                    val ok = when {
-                        target != null -> {
-                            File(target, "$code.osw").delete()
-                            File(target, "$code.osw.idx").delete()
-                            true
-                        }
-                        tree != null -> {
-                            SafFiles.deleteUnder(context, tree, oswRel) &&
-                                SafFiles.deleteUnder(context, tree, idxRel)
-                        }
-                        else -> false
+                    target != null -> {
+                        File(target, "$code.osw").delete()
+                        File(target, "$code.osw.idx").delete()
+                        true
                     }
-                    if (ok) backup.deleteRecursively()
-                    ok
+                    shell -> {
+                        ShizukuSupport.removeFile(File(targetDir, "$code.osw").path)
+                        ShizukuSupport.removeFile(File(targetDir, "$code.osw.idx").path)
+                        true
+                    }
+                    tree != null -> SafFiles.deleteUnder(context, tree, oswRel) &&
+                        SafFiles.deleteUnder(context, tree, idxRel)
+                    else -> false
                 }
             }
+            if (ok) backup.deleteRecursively()
+            ok
         } catch (error: Throwable) {
             ErrorCenter.report("Radio restore", error)
             false
@@ -232,6 +313,10 @@ class RadioInstaller(
                 freed += directorySize(file)
                 file.deleteRecursively()
             }
+        }
+        File(context.filesDir, "station_stage").let { stage ->
+            freed += directorySize(stage)
+            stage.deleteRecursively()
         }
         streamsDir()?.listFiles()?.forEach { file ->
             if (isTempName(file.name)) {
@@ -388,6 +473,81 @@ class RadioInstaller(
         }
     }
 
+    /**
+     * Builds into this app's private staging folder and places the archive with
+     * the Shizuku shell. Used when `Android/data` is not writable through a
+     * plain path (Android 11+, or a ROM that blocks it on API 29 as well).
+     */
+    private suspend fun installShizuku(
+        code: String,
+        tracksDir: String,
+        obbUri: Uri?,
+        listener: ProgressListener,
+        onStage: (Stage) -> Unit,
+    ): InstallResult {
+        val target = StorageAccess.streamsDir()
+        if (!ShizukuSupport.shellReady()) {
+            throw InstallException(
+                Failure.SHIZUKU,
+                diagnostics = writeDiagnostics(target) + "\nshell=unavailable",
+            )
+        }
+        val stage = File(context.filesDir, "station_stage/$code").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        val stageOsw = File(stage, "$code.osw")
+        val stageIdx = File(stage, "$code.osw.idx")
+        val source = openSource(code, obbUri) ?: throw InstallException(Failure.NO_ORIGINAL)
+        val outcome = try {
+            source.use { src ->
+                openForWrite(stageOsw).use { oswPfd ->
+                    openForWrite(stageIdx).use { idxPfd ->
+                        onStage(Stage.CLEANING)
+                        rebuildInto(src, tracksDir, oswPfd, idxPfd, listener)
+                    }
+                }
+            }
+        } catch (error: Throwable) {
+            stage.deleteRecursively()
+            throw error
+        }
+
+        onStage(Stage.INSTALLING)
+        val targetOsw = File(target, "$code.osw")
+        val targetIdx = File(target, "$code.osw.idx")
+        val hadOriginal = ShizukuSupport.runShellQuoted("test", "-f", targetOsw.path) == 0
+        if (hadOriginal) {
+            val backup = shizukuBackupDir(code).apply { mkdirs() }
+            val copyError = ShizukuSupport.copyFileVerified(
+                targetOsw.path,
+                File(backup, "$code.osw").path,
+            )
+            if (copyError != null) {
+                /* Never touch the game folder when the original is not safe. */
+                stage.deleteRecursively()
+                throw InstallException(
+                    Failure.SHIZUKU,
+                    diagnostics = writeDiagnostics(target) + "\nbackup=$copyError",
+                )
+            }
+            ShizukuSupport.copyFileVerified(targetIdx.path, File(backup, "$code.osw.idx").path)
+        }
+
+        val failure = ShizukuSupport.copyFileVerified(stageOsw.path, targetOsw.path)
+            ?: ShizukuSupport.copyFileVerified(stageIdx.path, targetIdx.path)
+        stage.deleteRecursively()
+        if (failure != null) {
+            throw InstallException(
+                Failure.SHIZUKU,
+                diagnostics = writeDiagnostics(target) + "\ncopy=$failure",
+            )
+        }
+        val backup = shizukuBackupDir(code).apply { mkdirs() }
+        File(backup, "state.txt").writeText(if (hadOriginal) "backup" else "created")
+        return InstallResult(outcome.replaced, outcome.entries, outcome.bytes, outcome.warnings)
+    }
+
     private suspend fun installTree(
         code: String,
         tree: Uri,
@@ -480,7 +640,7 @@ class RadioInstaller(
     /** ENOSPC is a storage problem, not a broken file: say so. */
     private fun translate(error: GttError): Throwable =
         if (error.code == ERROR_NO_SPACE) {
-            val free = Storage.freeBytes((streamsDir() ?: context.cacheDir).absolutePath)
+            val free = Storage.freeBytes(StorageAccess.streamsDir().absolutePath)
             InstallException(Failure.NO_SPACE, freeBytes = free)
         } else {
             BuildFailure("${error.name}: ${error.message}")

@@ -215,4 +215,36 @@
     <string name="err_write_failed">منع أندرويد الكتابة في مجلد اللعبة. امنح الوصول أدناه ثم اضغط تطبيق مجددًا. لم يتغيّر أي شيء.</string>
     <string name="err_no_space">المساحة غير كافية: يحتاج هذا التثبيت %1$s والمتاح في الهاتف %2$s. لم يتغيّر أي شيء.</string>
     <string name="game_folder_granted">تم منح الوصول إلى مجلد اللعبة</string>
+
+    <!-- الوصول إلى التخزين: منح أندرويد 10، وحجب أندرويد 11+ -->
+    <string name="access_title">الوصول إلى التخزين</string>
+    <string name="access_checking">جارٍ فحص ما يسمح به هذا الجهاز…</string>
+    <string name="access_ready">جاهز للكتابة</string>
+    <string name="access_need_permission">إذن التخزين مطلوب</string>
+    <string name="access_blocked">مجلد اللعبة محجوب</string>
+    <string name="access_target">المجلد الهدف</string>
+    <string name="access_os">أندرويد %1$d</string>
+    <string name="access_os_legacy">أندرويد %1$d · تخزين قديم</string>
+    <string name="access_os_scoped">أندرويد %1$d · تخزين مقيّد</string>
+    <string name="access_write">اختبار الكتابة</string>
+    <string name="access_write_ok">ناجح</string>
+    <string name="access_mode">مسار التثبيت</string>
+    <string name="access_mode_direct">ملف مباشر</string>
+    <string name="access_mode_shizuku">Shizuku</string>
+    <string name="access_mode_saf">الوصول إلى مجلد</string>
+    <string name="access_mode_none">غير متاح بعد</string>
+    <string name="access_mode_hint">اختر كيف يضع GTTDroid المحطة:</string>
+    <string name="access_explain_permission">لا يزال أندرويد %1$d يسمح بالكتابة في Android/data، لكن بإذن التخزين فقط. اضغط أدناه واسمح به.</string>
+    <string name="access_explain_blocked">لا يسمح أندرويد %1$d للتطبيقات بالكتابة في Android/data. اسمح بذلك عبر Shizuku، أو اختر مجلد اللعبة مرة واحدة ليكتب فيه GTTDroid.</string>
+    <string name="access_grant">منح الوصول إلى التخزين</string>
+    <string name="access_pick_tree">اختيار مجلد اللعبة</string>
+    <string name="access_app_info">فتح معلومات التطبيق</string>
+    <string name="access_saf_fallback">بدون Shizuku يمكنك اختيار المجلد Android/data/com.rockstargames.gtasa/files.</string>
+    <string name="access_shizuku_no_shell">Shizuku متصل لكن صدفته غير متاحة؛ استخدم منتقي المجلد.</string>
+    <string name="access_preferred">سيُستخدم: %1$s</string>
+    <string name="access_details">تفاصيل تقنية</string>
+    <string name="access_settings_hint">بعد العودة اضغط تطبيق مرة أخرى.</string>
+    <string name="err_permission">يحتاج أندرويد %1$d إلى إذن التخزين قبل أن يكتب GTTDroid في مجلد اللعبة. اضغط منح الوصول إلى التخزين. لم يتغيّر أي شيء.</string>
+    <string name="err_blocked">منع أندرويد %1$d (أو نظام هذا الهاتف) الكتابة في Android/data. استخدم Shizuku أو اختر مجلد اللعبة أدناه ثم اضغط تطبيق. لم يتغيّر أي شيء.</string>
+    <string name="err_shizuku">لم يتمكن Shizuku من وضع الملف. تأكد من تشغيله ومنحه الإذن، أو استخدم منتقي المجلد. لم يتغيّر أي شيء.</string>
 </resources>

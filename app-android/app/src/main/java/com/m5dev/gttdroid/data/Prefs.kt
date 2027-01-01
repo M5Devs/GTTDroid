@@ -36,4 +36,18 @@ class Prefs(context: Context) {
     var gameFilesUri: String?
         get() = store.getString("game_files_uri", null)
         set(value) = store.edit().putString("game_files_uri", value).apply()
+
+    /**
+     * How the station reaches `Android/data`: "direct", "shizuku" or "saf".
+     * Null means "let StorageAccess pick", which is what most users want.
+     */
+    var storageMode: String?
+        get() = store.getString("storage_mode", null)
+        set(value) = store.edit().putString("storage_mode", value).apply()
+
+    /** True once the app has actually asked for the storage permission. */
+    var storagePermissionAsked: Boolean
+        get() = store.getBoolean("storage_permission_asked", false)
+        set(value) = store.edit().putBoolean("storage_permission_asked", value).apply()
+
 }
