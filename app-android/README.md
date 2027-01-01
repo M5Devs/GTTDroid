@@ -20,10 +20,32 @@ gtt-core (zip_obb, osw, audio probe)   gtt-radio-plugin/core (scan, manifest, co
 | Screen | What it does |
 |---|---|
 | Home | Finds the GTA: SA data/OBB/mods folders, shows free space, plugin state and the Shizuku status with install/setup/grant actions. |
-| Radio Studio | Three steps: pick music, pick a station, install. It rebuilds the vanilla `<CODE>.osw` (from `files/audio/STREAMS` or `main.*.obb`) so only the large music slots change, keeps DJ/jingle entries byte-identical, strips ID3 tags, backs the original up in app storage and writes `.osw` + `.osw.idx` back into the game. The raw pack/export workflow lives under *Advanced details*. |
+| Radio Studio | Three steps: pick music, pick a station, install. It rebuilds the vanilla `<CODE>.osw` (from `files/audio/STREAMS` or `main.*.obb`) so only the large music slots change, keeps DJ/jingle entries byte-identical, strips ID3 tags, keeps a byte-free revert marker for the original and writes `.osw` + `.osw.idx` back into the game. The raw pack/export workflow lives under *Advanced details*. |
 | Custom Radio | Needs the AML plugin, and says so with a *Use Radio Studio instead* button when AML is missing. Writes `gtt_radio.ini` for the AML plugin: station name, game-readable folder, icon, volume, recursive scan, autostart and the three playback modes (`random`, `sequential`, `radio`). The playback chips are the only switch for shuffling — they set `shuffle = (playback == "random")`, so the INI can never hold two contradicting values. Installs the file directly or through Shizuku. |
 | OBB Patcher | Lists STORE entries of an OBB, replaces one in place, extracts one, or compacts into a new file. Deflated/encrypted/ZIP64 entries are reported, never modified. |
 | About | Versions, license, links. |
+
+## Nothing is kept twice
+
+The phone this is built for has 32 GB of storage and about 1.4 GB free, and a
+rebuilt station is 50-60 MB, so the app never holds a second copy of anything:
+
+* **Scratch is deleted when the job ends**, not when the app exits. Apply, Pack
+  and Convert run inside `try/finally`, and the `finally` calls
+  `Scratch.sweep()` on `Dispatchers.IO` with `NonCancellable` — so a failed,
+  cancelled or crashed run still leaves the cache empty. `GttApplication`
+  sweeps again on every start, which is what catches a process that was killed
+  mid-write (`cache/apply-*`, `cache/studio/*`, `cache/selection/*`,
+  `cache/imports/*`, `cache/restore-*`, `files/station_stage`, stray `*.osw.tmp`).
+  Only names GTTDroid owns are touched; the rest of `cacheDir` is left alone.
+* **The revert keeps a marker, not a copy.** The original station ships inside
+  the game's OBB, so `station_backup/<CODE>/state.txt` says `obb` and the 60 MB
+  copy is deleted. "Restore original radio" re-extracts that entry from the OBB
+  into cache scratch and puts it back. `backup` is used only when no OBB could
+  be read at install time, and `created` when the station did not exist before
+  (revert deletes ours). `Revert.marker()` is unit-tested for all four cases.
+* **The pack output has no `.bak`.** `GTTDroid/out/<CODE>.osw` is scratch and
+  can be rebuilt from the picks; a failed pack deletes its own partial file.
 
 ## Change detection (manifest auto-sync)
 

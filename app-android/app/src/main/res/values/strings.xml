@@ -194,6 +194,7 @@
     <string name="open_game_missing">GTA: SA is not installed on this phone.</string>
     <string name="restore_radio">Restore original radio</string>
     <string name="restore_done">Original radio restored</string>
+    <string name="restore_failed">Could not reach the original. Pick the game OBB, then tap Restore again.</string>
     <string name="advanced_details">Advanced details</string>
     <string name="advanced_pack">Pack only (no install)</string>
     <string name="advanced_pack_hint">Writes a plain archive into GTTDroid/out for manual use.</string>

@@ -194,6 +194,7 @@
     <string name="open_game_missing">لعبة GTA: SA غير مثبتة على هذا الهاتف.</string>
     <string name="restore_radio">استعادة الراديو الأصلي</string>
     <string name="restore_done">تمت استعادة الراديو الأصلي</string>
+    <string name="restore_failed">تعذّر الوصول إلى النسخة الأصلية. اختر ملف OBB الخاص باللعبة ثم اضغط «استعادة» مرة أخرى.</string>
     <string name="advanced_details">تفاصيل تقنية</string>
     <string name="advanced_pack">تجميع فقط (بدون تثبيت)</string>
     <string name="advanced_pack_hint">يكتب أرشيفًا عاديًا في GTTDroid/out للاستخدام اليدوي.</string>

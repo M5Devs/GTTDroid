@@ -18,6 +18,7 @@ import com.m5dev.gttdroid.data.PathCheck
 import com.m5dev.gttdroid.data.PathReport
 import com.m5dev.gttdroid.data.Prefs
 import com.m5dev.gttdroid.data.RadioInstaller
+import com.m5dev.gttdroid.data.Scratch
 import com.m5dev.gttdroid.data.SafFiles
 import com.m5dev.gttdroid.data.ShizukuSupport
 import com.m5dev.gttdroid.data.Storage
@@ -49,6 +50,7 @@ import com.m5dev.gttdroid.native.runGtt
 import com.m5dev.gttdroid.native.withNativeOp
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -95,7 +97,6 @@ data class StudioUi(
     val diagnostics: String? = null,
     val outputPath: String? = null,
     val idxPath: String? = null,
-    val backupPath: String? = null,
     val outcome: PackOutcome? = null,
     val diff: RadioDiff? = null,
     val checking: Boolean = false,
@@ -594,6 +595,8 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
                         error = error.message ?: error.toString(),
                     )
                 }
+            } finally {
+                sweepScratch()
             }
         }
     }
@@ -675,7 +678,7 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
         job = viewModelScope.launch {
             val code = stationOrDefault(_ui.value.stationCode).code
             _ui.update { it.copy(busy = true, error = null, success = null) }
-            val ok = installer.restore(code)
+            val ok = installer.restore(code, prefs.obbUri?.let { Uri.parse(it) })
             _ui.update {
                 it.copy(
                     busy = false,
@@ -685,16 +688,27 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
                     } else {
                         null
                     },
-                    error = if (ok) null else "Nothing to restore for this station",
+                    error = if (ok) {
+                        null
+                    } else {
+                        getApplication<Application>().getString(R.string.restore_failed)
+                    },
                 )
             }
+            sweepScratch()
         }
     }
 
     /** Advanced: writes a plain archive into the app folder for manual use. */
     fun pack() {
         if (job?.isActive == true) return
-        job = viewModelScope.launch { packInternal() }
+        job = viewModelScope.launch {
+            try {
+                packInternal()
+            } finally {
+                sweepScratch()
+            }
+        }
     }
 
     private suspend fun packInternal(): Boolean {
@@ -717,16 +731,11 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
             return false
         }
 
-        var backup: File? = null
-        if (oswFile.exists()) {
-            backup = File(outputDir, "$base.osw.bak")
-            withContext(Dispatchers.IO) {
-                oswFile.copyTo(backup, overwrite = true)
-                if (idxFile.exists()) {
-                    idxFile.copyTo(File(outputDir, "$base.osw.idx.bak"), overwrite = true)
-                }
-            }
-        }
+        /* No `.bak`: the pack output is scratch and can be rebuilt from the
+         * picks, so a second 60 MB copy is pure waste. A failed pack deletes
+         * its own partial file instead. */
+        oswFile.delete()
+        idxFile.delete()
 
         val listener = ProgressListener { done, total ->
             _ui.update { it.copy(progress = progressFraction(done, total)) }
@@ -744,6 +753,8 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
         }
         return when (result) {
             is GttResult.Err -> {
+                oswFile.delete()
+                idxFile.delete()
                 _ui.update {
                     it.copy(
                         busy = false,
@@ -761,7 +772,6 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
                         progress = 1f,
                         outputPath = oswFile.absolutePath,
                         idxPath = idxFile.absolutePath,
-                        backupPath = backup?.absolutePath,
                         outcome = result.value,
                         warnings = result.value.warnings,
                         diff = synced,
@@ -772,32 +782,23 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    /**
+     * Deletes GTTDroid's scratch when the job ends, however it ends: success,
+     * failure or cancellation. `NonCancellable` matters, or a cancelled
+     * install leaves its 60 MB archive behind.
+     */
+    private suspend fun sweepScratch() {
+        withContext(NonCancellable + Dispatchers.IO) {
+            Scratch.sweep(getApplication())
+        }
+    }
+
     private fun openRw(file: File): ParcelFileDescriptor = ParcelFileDescriptor.open(
         file,
         ParcelFileDescriptor.MODE_CREATE or
             ParcelFileDescriptor.MODE_READ_WRITE or
             ParcelFileDescriptor.MODE_TRUNCATE,
     )
-
-    fun restoreBackup() {
-        val state = _ui.value
-        val output = state.outputPath ?: return
-        val backup = File("$output.bak")
-        if (!backup.exists()) {
-            _ui.update { it.copy(error = "No backup to restore") }
-            return
-        }
-        job = viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                backup.copyTo(File(output), overwrite = true)
-                val idxBackup = File("$output.idx.bak")
-                if (idxBackup.exists()) {
-                    idxBackup.copyTo(File("$output.idx"), overwrite = true)
-                }
-            }
-            _ui.update { it.copy(message = "Original archive restored", error = null) }
-        }
-    }
 
     fun exportToTree(treeUri: Uri) {
         val state = _ui.value

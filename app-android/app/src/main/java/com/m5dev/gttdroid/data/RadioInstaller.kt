@@ -220,8 +220,10 @@ class RadioInstaller(
         onStage(Stage.EXTRACTING)
         val estimate = estimate(code, tracksDir, obbUri, target)
             ?: throw InstallException(Failure.NO_ORIGINAL)
-        /* Our own leftovers go first, so they cannot hide free space. */
-        cleanStaleTemp()
+        /* Leftovers from an earlier run would hide free space, but the staging
+         * folder of *this* install lives in the cache too: only the parts that
+         * cannot be the current selection are swept. */
+        cleanStaleTemp(keep = tracksDir)
         val streams = StorageAccess.streamsDir()
         /* The game lives on the shared volume even when the path is blocked,
          * so ask the volume, not our private folder. */
@@ -288,10 +290,65 @@ class RadioInstaller(
     }
 
     /**
-     * Copies the untouched originals back, or removes the files we created.
-     * Works for all three paths: direct, Shizuku and SAF.
+     * Keeps only what a revert needs, and nothing when the OBB can serve.
+     *
+     * Called after the new station is in place, so a failed install still has
+     * its copy and its `backup` marker for the rollback path.
      */
-    suspend fun restore(code: String): Boolean = withContext(Dispatchers.IO) {
+    private suspend fun recordRevert(
+        code: String,
+        backup: File,
+        hadOriginal: Boolean,
+        obbUri: Uri?,
+    ) {
+        val fromObb = hadOriginal && runCatching {
+            openFromObb(code, obbUri)?.use { true } ?: false
+        }.getOrDefault(false)
+        if (fromObb) {
+            File(backup, "$code.osw").delete()
+            File(backup, "$code.osw.idx").delete()
+        }
+        File(backup, "state.txt").writeText(Revert.marker(hadOriginal, fromObb))
+    }
+
+    /**
+     * Writes the station out of the OBB into cache scratch so the ordinary
+     * write paths can put it back. Deleted by the caller, and swept at the
+     * next start if the process dies first.
+     */
+    private suspend fun extractOriginal(code: String, obbUri: Uri?): File? {
+        val scratch = File(context.cacheDir, "restore-$code")
+        scratch.deleteRecursively()
+        if (!scratch.mkdirs()) return null
+        val out = File(scratch, "$code.osw")
+        val descriptor = obbDescriptor(obbUri) ?: return null
+        descriptor.use { obb ->
+            val hit = findInObb(obb.fd, code) ?: return null
+            val entry = hit.name
+            if (!hit.found || entry == null) return null
+            val result = runCatching {
+                openForWrite(out).use { pfd ->
+                    runGtt {
+                        withNativeOp { op ->
+                            GttNative.zipExtract(obb.fd, entry, pfd.fd, op, null)
+                        }
+                    }
+                }
+            }.getOrNull() ?: return null
+            if (result is GttResult.Err) {
+                ErrorCenter.log("Radio restore", "cannot extract $entry: ${result.error.message}")
+                return null
+            }
+        }
+        return out.takeIf { it.length() > 0L }
+    }
+
+    /**
+     * Copies the untouched originals back, or removes the files we created.
+     * Works for all three paths: direct, Shizuku and SAF, and for both kinds
+     * of original: a kept copy or a re-extraction from the OBB.
+     */
+    suspend fun restore(code: String, obbUri: Uri? = null): Boolean = withContext(Dispatchers.IO) {
         val backup = listOf(backupDir(code), shizukuBackupDir(code))
             .firstOrNull { File(it, "state.txt").isFile }
             ?: return@withContext false
@@ -303,25 +360,39 @@ class RadioInstaller(
         val oswRel = "$STREAMS_REL/$code.osw"
         val idxRel = "$STREAMS_REL/$code.osw.idx"
         try {
-            val keptOriginal = state.readText().startsWith("backup")
-            val osw = File(backup, "$code.osw")
-            val idx = File(backup, "$code.osw.idx")
+            val marker = state.readText().trim()
+            val fromObb = marker.startsWith(Revert.OBB)
+            val osw = if (fromObb) {
+                extractOriginal(code, obbUri) ?: return@withContext false
+            } else {
+                File(backup, "$code.osw")
+            }
+            val keptOriginal = marker.startsWith(Revert.COPY) || fromObb
+            val idx = File(backup, "$code.osw.idx").takeIf { !fromObb }
             val ok = when {
                 keptOriginal && !osw.isFile -> false
                 keptOriginal -> when {
                     target != null -> moveOrCopy(osw, File(target, "$code.osw")) &&
-                        (!idx.isFile || moveOrCopy(idx, File(target, "$code.osw.idx")))
+                        if (idx?.isFile == true) {
+                            moveOrCopy(idx, File(target, "$code.osw.idx"))
+                        } else {
+                            File(target, "$code.osw.idx").delete()
+                        }
                     shell -> ShizukuSupport.copyFileVerified(
                         osw.path,
                         File(targetDir, "$code.osw").path,
-                    ) == null && (
-                        !idx.isFile || ShizukuSupport.copyFileVerified(
+                    ) == null && if (idx?.isFile == true) {
+                        ShizukuSupport.copyFileVerified(
                             idx.path,
                             File(targetDir, "$code.osw.idx").path,
                         ) == null
-                        )
+                    } else {
+                        runCatching {
+                            ShizukuSupport.removeFile(File(targetDir, "$code.osw.idx").path)
+                        }.isSuccess
+                    }
                     tree != null -> SafFiles.writeFileUnder(context, tree, oswRel, osw) &&
-                        if (idx.isFile) {
+                        if (idx?.isFile == true) {
                             SafFiles.writeFileUnder(context, tree, idxRel, idx)
                         } else {
                             SafFiles.deleteUnder(context, tree, idxRel)
@@ -350,26 +421,20 @@ class RadioInstaller(
         } catch (error: Throwable) {
             ErrorCenter.report("Radio restore", error)
             false
+        } finally {
+            /* The re-extracted original is scratch: 60 MB that must not stay. */
+            File(context.cacheDir, "restore-$code").deleteRecursively()
         }
     }
 
     /**
-     * Removes GTTDroid's own scratch files (`cache/apply-*`, `*.osw.tmp` next
-     * to the station, SAF `.tmp` documents). Never touches music, saves or the
-     * game's OBB. Returns the number of bytes reclaimed.
+     * Removes GTTDroid's own scratch: every cache tree [Scratch] owns, the
+     * staging folder, `*.osw.tmp` next to the station and SAF `.tmp`
+     * documents. Never touches music, saves or the game's OBB. Returns the
+     * number of bytes reclaimed.
      */
-    fun cleanStaleTemp(): Long {
-        var freed = 0L
-        context.cacheDir.listFiles()?.forEach { file ->
-            if (file.name.startsWith("apply-")) {
-                freed += directorySize(file)
-                file.deleteRecursively()
-            }
-        }
-        File(context.filesDir, "station_stage").let { stage ->
-            freed += directorySize(stage)
-            stage.deleteRecursively()
-        }
+    fun cleanStaleTemp(keep: String? = null): Long {
+        var freed = Scratch.sweep(context, keep = keep)
         streamsDir()?.listFiles()?.forEach { file ->
             if (isTempName(file.name)) {
                 freed += file.length()
@@ -377,7 +442,7 @@ class RadioInstaller(
             }
         }
         treeUri()?.let { tree ->
-            SafFiles.deleteTempUnder(context, tree, STREAMS_REL, TEMP_SUFFIXES)
+            freed += SafFiles.deleteTempUnder(context, tree, STREAMS_REL, TEMP_SUFFIXES)
         }
         return freed
     }
@@ -519,7 +584,9 @@ class RadioInstaller(
                 if (targetIdx.isFile && !moveOrCopy(targetIdx, File(backup, "$code.osw.idx"))) {
                     throw IOException("cannot back up the current station index")
                 }
-                File(backup, "state.txt").writeText(if (hadOriginal) "backup" else "created")
+                File(backup, "state.txt").writeText(
+                    if (hadOriginal) Revert.COPY else Revert.CREATED,
+                )
                 try {
                     renameInto(tmpOsw, targetOsw)
                     renameInto(tmpIdx, targetIdx)
@@ -527,6 +594,7 @@ class RadioInstaller(
                     restoreFromBackup(code, dir)
                     throw error
                 }
+                recordRevert(code, backup, hadOriginal, obbUri)
                 built
             }
             return InstallResult(outcome.replaced, outcome.entries, outcome.bytes, outcome.warnings)
@@ -609,7 +677,7 @@ class RadioInstaller(
             )
         }
         val backup = shizukuBackupDir(code).apply { mkdirs() }
-        File(backup, "state.txt").writeText(if (hadOriginal) "backup" else "created")
+        recordRevert(code, backup, hadOriginal, obbUri)
         return InstallResult(outcome.replaced, outcome.entries, outcome.bytes, outcome.warnings)
     }
 
@@ -645,12 +713,13 @@ class RadioInstaller(
                 }
             }
             onStage(Stage.INSTALLING)
-            backUpTree(code, tree, oswRel, idxRel)
+            val hadOriginal = backUpTree(code, tree, oswRel, idxRel)
             SafFiles.deleteUnder(context, tree, oswRel)
             SafFiles.deleteUnder(context, tree, idxRel)
             val moved = SafFiles.renameDocument(context, tmpOswUri, "$code.osw") &&
                 SafFiles.renameDocument(context, tmpIdxUri, "$code.osw.idx")
             if (!moved) throw IOException("cannot move the rebuilt station into place")
+            recordRevert(code, backupDir(code), hadOriginal, obbUri)
             return InstallResult(outcome.replaced, outcome.entries, outcome.bytes, outcome.warnings)
         } catch (error: Throwable) {
             SafFiles.deleteUnder(context, tree, tmpOswRel)
@@ -749,15 +818,15 @@ class RadioInstaller(
         state.delete()
     }
 
-    private fun backUpTree(code: String, tree: Uri, oswRel: String, idxRel: String) {
+    private fun backUpTree(code: String, tree: Uri, oswRel: String, idxRel: String): Boolean {
         val backup = backupDir(code).apply { mkdirs() }
         val hadOriginal = SafFiles.copyUnderToFile(context, tree, oswRel, File(backup, "$code.osw"))
         SafFiles.copyUnderToFile(context, tree, idxRel, File(backup, "$code.osw.idx"))
-        File(backup, "state.txt").writeText(if (hadOriginal) "backup" else "created")
+        File(backup, "state.txt").writeText(
+            if (hadOriginal) Revert.COPY else Revert.CREATED,
+        )
+        return hadOriginal
     }
-
-    private fun directorySize(dir: File): Long =
-        dir.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
 
     private companion object {
         const val REPLACE_MIN_BYTES = 800L * 1024L
