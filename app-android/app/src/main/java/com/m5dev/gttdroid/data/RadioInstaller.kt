@@ -243,13 +243,13 @@ class RadioInstaller(
                      * must be a sentence, not a half-written archive. */
                     val probe = StorageAccess.probe(streams, "$code.probe")
                     if (!probe.ok) throw writeBlocked(streams, probe)
-                    installDirect(code, streams, tracksDir, obbUri, audioTarget, listener, onStage)
+                    installDirect(code, streams, tracksDir, obbUri, target, listener, onStage)
                 }
                 StorageMode.SHIZUKU ->
-                    installShizuku(code, tracksDir, obbUri, audioTarget, listener, onStage)
+                    installShizuku(code, tracksDir, obbUri, target, listener, onStage)
                 StorageMode.SAF -> {
                     val tree = treeUri() ?: throw writeBlocked(streams, null)
-                    installTree(code, tree, tracksDir, obbUri, audioTarget, listener, onStage)
+                    installTree(code, tree, tracksDir, obbUri, target, listener, onStage)
                 }
             }
         } catch (error: InstallException) {
