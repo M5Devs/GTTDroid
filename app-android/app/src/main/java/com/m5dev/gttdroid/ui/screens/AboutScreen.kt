@@ -40,11 +40,15 @@ fun AboutScreen(onOpenUrl: (String) -> Unit) {
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                val mark = painterResource(R.drawable.ic_gtt_mark)
+                val markHeight = 22.dp
+                // the mark is a wordmark: keep its aspect, never stretch it
+                val markWidth = markHeight * (mark.intrinsicSize.width / mark.intrinsicSize.height)
                 Icon(
-                    painter = painterResource(R.drawable.ic_gtt_mark),
+                    painter = mark,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.width(40.dp).height(24.dp),
+                    modifier = Modifier.width(markWidth).height(markHeight),
                 )
                 Spacer(Modifier.width(12.dp))
                 Text(

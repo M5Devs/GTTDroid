@@ -65,9 +65,16 @@ plugin writes as `gtt_radio.manifest`).
 ## Branding and launcher icon
 
 The `GTT` wordmark, the adaptive icon and the About-screen mark are all generated
-by [`tools/gen_logo.py`](../tools/gen_logo.py) from Pirata One (SIL OFL 1.1, see
+by [`tools/gen_logo.py`](../tools/gen_logo.py) from Chomsky (SIL OFL 1.1, see
 [`THIRD_PARTY.md`](../THIRD_PARTY.md)); no font binary is shipped or needed — the
 app only carries the resulting path data.
+
+The launcher art is fitted to the 66 dp safe circle (max ink radius exactly
+33 dp of the 108 dp canvas) so the letters stay whole under both the circular
+and the squircle mask, and the foreground carries a 1.2% same-colour stroke:
+Chomsky's hairlines are the first thing to disappear at 48 dp, and fattening
+them in amber keeps the wordmark readable without tracing a muddy dark rim
+through every counter. The themed-icon layer gets the same stroke in white.
 
 | Resource | Role |
 |---|---|
@@ -76,20 +83,27 @@ app only carries the resulting path data.
 | `drawable/ic_launcher_monochrome.xml` | one-colour layer for Android 13+ themed icons |
 | `mipmap-anydpi-v26/ic_launcher[_round].xml` | `<adaptive-icon>` wiring the three layers |
 | `mipmap-anydpi/ic_launcher[_round].xml` | API 24-25 fallback (no adaptive icons there) |
-| `drawable/ic_gtt_mark.xml` | 40 × 24 dp mark beside the About title |
+| `drawable/ic_gtt_mark.xml` | wordmark mark beside the About title, drawn at 22 dp tall with its own aspect |
 
 Regenerate everything (all files are checked in, this is only needed after a
-geometry change):
+geometry or typeface change):
 
 ```
 uv venv /tmp/logoenv && uv pip install --python /tmp/logoenv/bin/python fonttools pillow
-/tmp/logoenv/bin/python tools/gen_logo.py --previews
+/tmp/logoenv/bin/python tools/gen_logo.py --previews     # current face
+/tmp/logoenv/bin/python tools/gen_logo.py --compare      # 4-way sheet
+/tmp/logoenv/bin/python tools/gen_logo.py --face chomsky # or any pinned face
 ```
 
-The script fails the build of the artwork, not the app, if the letters get closer
-than the optical gap, if the ink leaves the 66 dp circle, or if a path uses a
-command outside the `MLHVQZ` subset. `docs/assets/ic-launcher-{512,48}-{circle,
-squircle}.png` are the resulting renders under both mask shapes.
+Four SIL OFL blackletter faces are pinned (`unifrakturcook` is the current one;
+`chomsky`, `unifrakturmaguntia`, `grenzegotisch` are one flag away).
+`docs/assets/gtt_logo_candidates.png` compares them — amber and white on
+charcoal, plus 48 dp icons under a circle and a squircle mask.
+
+The script fails the build of the artwork, not the app, if the letters get
+closer than the optical gap, if the ink leaves the 66 dp circle, or if a path
+uses a command outside the `MLHVQCZ` subset. `docs/assets/ic-launcher-{512,48}-
+{circle,squircle}.png` are the resulting renders under both mask shapes.
 
 ## Package identity
 

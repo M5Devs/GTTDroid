@@ -161,7 +161,7 @@ decoding and shine (LGPL-2.0-or-later) for encoding -- both only used by the
 audio converter. Versions, upstream links and why those licenses are compatible
 with GPL-3.0 are in [`gtt-core/third_party/NOTICE.md`](gtt-core/third_party/NOTICE.md).
 
-The `GTT` wordmark and the launcher icon are outlines traced from **Pirata One**
+The `GTT` wordmark and the launcher icon are outlines traced from **Chomsky**
 (SIL OFL 1.1) by `tools/gen_logo.py`; no font binary is shipped or needed. See
 [`THIRD_PARTY.md`](THIRD_PARTY.md).
 

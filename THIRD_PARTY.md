@@ -2,7 +2,7 @@
 
 GTTDroid is GPL-3.0-or-later. Everything below is either vendored source or a
 licence obligation attached to artwork; nothing here is downloaded at build
-time except the font used to *regenerate* the logo, which is never shipped.
+time except the fonts used to *generate* the logo, which are never shipped.
 
 ## Artwork: the `GTT` wordmark and launcher icon
 
@@ -13,12 +13,12 @@ fallback (`mipmap-anydpi/ic_launcher.xml`) and the in-app mark
 
 | Field | Value |
 | --- | --- |
-| Font | **Pirata One**, Regular |
-| Designer | Rodrigo Fuenzalida and Nicolas Massi |
-| Licence | SIL Open Font License 1.1 (OFL) — Copyright © 2012 the authors, with Reserved Font Name "Pirata" |
-| Upstream | <https://github.com/google/fonts/tree/90abd17b4f97671435798b6147b698aa9087612f/ofl/pirataone> |
-| Pinned file | `PirataOne-Regular.ttf` @ commit `90abd17b4f97671435798b6147b698aa9087612f`, SHA-256 `5347a2e155589ecf667d4b766613c8ee003edde9f83717fd24c09599a4b1ecc0` |
-| Licence text | <https://raw.githubusercontent.com/google/fonts/90abd17b4f97671435798b6147b698aa9087612f/ofl/pirataone/OFL.txt> |
+| Font | **Chomsky** |
+| Designer | Fredrick R. Brennan |
+| Licence | SIL Open Font License 1.1 (OFL) |
+| Upstream | <https://github.com/ctrctrlv/chomsky> |
+| Pinned file | `Chomsky.otf` @ commit `d95586adf7b90e50995e68cf4fe04ea1cd6f257d`, SHA-256 `7b1767776b6653a31dfa510ca2927d3f1cd38b17c026515acfe510bb8789cefa` |
+| Licence text | <https://raw.githubusercontent.com/ctrctrlv/chomsky/d95586adf7b90e50995e68cf4fe04ea1cd6f257d/LICENSE.txt> |
 | How it is used | `tools/gen_logo.py` converts the `G`, `T` glyph outlines to paths via `fontTools` |
 
 OFL compliance notes:
@@ -28,20 +28,35 @@ OFL compliance notes:
   `build/logo/` when the generator runs and is not committed or packaged in the
   APK, so OFL §1's conditions on redistribution of Font Software do not apply to
   the app or the repository.
-* The wordmark is a logo derived from the glyphs. It is **not** the Reserved
-  Font Name "Pirata" being reused for modified font software: nothing here is a
-  font, and none of the artwork is named after or presented as the typeface.
+* The wordmark is a logo derived from the glyphs, not modified font software:
+  nothing here is a font, and none of the artwork is named after the typeface.
 * Attribution is kept here and in the file header of every generated asset, as
   the OFL asks. The full OFL text is the upstream `OFL.txt` linked above.
-* Pirata One is OFL-1.1, which is GPL-compatible for this use (the OFL requires
+* Chomsky is OFL-1.1, which is GPL-compatible for this use (the OFL requires
   that derived *font software* stay under the OFL; artwork traced from glyphs is
   used here under the GPL-3.0-or-later that covers the rest of the project, with
   the attribution above retained in full).
 
-Why this typeface: of the three OFL blackletter candidates (`UnifrakturMaguntia`,
-`UnifrakturCook`, `Pirata One`) only Pirata One keeps its uppercase `G` and `T`
-unambiguous at 48 px — the two Unifraktur faces turn `GTT` into `GBB`/`BJJ` at
-launcher size. The comparison and the geometry checks live in `tools/gen_logo.py`.
+### The four candidates
+
+`tools/gen_logo.py` pins four SIL OFL blackletter faces and redraws every asset
+with any of them in one command:
+
+| `--face` | Font | Weight | Notes |
+| --- | --- | --- | --- |
+| `chomsky` | Chomsky (Fredrick R. Brennan) | 400, high contrast | **current**: the authentic Old English face the brief asks for; its hairlines are fattened by a 1.2% same-colour stroke so they survive 48 dp |
+| `unifrakturcook` | UnifrakturCook Bold (J. 'mach' Wust) | 700, uniform | heaviest of the four; the `T` arms curl into the next letter |
+| `unifrakturmaguntia` | UnifrakturMaguntia (J. 'mach' Wust) | 400 | reads `GSS` at small sizes |
+| `grenzegotisch` | Grenze Gotisch Black (Omnibus-Type, wght 900) | 900 | very heavy, but the letters merge into one band |
+
+```
+tools/gen_logo.py --compare              # docs/assets/gtt_logo_candidates.png
+tools/gen_logo.py --face chomsky         # switch every generated file at once
+```
+
+`docs/assets/gtt_logo_candidates.png` is that sheet: each face in amber on
+charcoal, white on charcoal, and as a 48 dp icon under a circular and a
+squircle mask.
 
 ## Code vendored in `gtt-core`
 
