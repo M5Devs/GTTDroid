@@ -73,6 +73,10 @@ data class ObbStationHit(
     val size: Long,
     val entries: Int,
     val samples: List<String>,
+    /** ZIP method of the hit: 0 = STORE (streamable), 8 = DEFLATE. */
+    val method: Int = 0,
+    /** `<code>.<ext>` that was asked for, used in diagnostics only. */
+    val code: String = "",
 ) {
     companion object {
         fun parse(lines: Array<String>): ObbStationHit {
@@ -81,6 +85,7 @@ data class ObbStationHit(
             var offset = 0L
             var size = 0L
             var entries = 0
+            var method = 0
             val samples = mutableListOf<String>()
             for (line in lines) {
                 when {
@@ -93,9 +98,11 @@ data class ObbStationHit(
                     line.startsWith("entries=") ->
                         entries = line.removePrefix("entries=").toIntOrNull() ?: 0
                     line.startsWith("sample=") -> samples += line.removePrefix("sample=")
+                    line.startsWith("method=") ->
+                        method = line.removePrefix("method=").toIntOrNull() ?: 0
                 }
             }
-            return ObbStationHit(found, name, offset, size, entries, samples)
+            return ObbStationHit(found, name, offset, size, entries, samples, method)
         }
     }
 }

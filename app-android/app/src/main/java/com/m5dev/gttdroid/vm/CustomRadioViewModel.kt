@@ -11,6 +11,7 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.m5dev.gttdroid.data.GameApk
 import com.m5dev.gttdroid.data.GamePaths
 import com.m5dev.gttdroid.data.Scratch
 import com.m5dev.gttdroid.data.Prefs
@@ -64,7 +65,10 @@ class CustomRadioViewModel(application: Application) : AndroidViewModel(applicat
             val result = withContext(Dispatchers.IO) {
                 runGtt { RadioConfig.fromPairs(GttNative.radioReadConfig(iniFile.absolutePath)) }
             }
-            val game = withContext(Dispatchers.IO) { GamePaths.detect() }
+            /* The APK matters here too: an AIO install has no OBB to show. */
+            val game = withContext(Dispatchers.IO) {
+                GamePaths.detect(GameApk.install(context))
+            }
             when (result) {
                 is GttResult.Err -> _ui.update {
                     it.copy(busy = false, error = "${result.error.name}: ${result.error.message}")

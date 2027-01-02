@@ -16,7 +16,15 @@ data class GameStatus(
     val pluginInstalled: Boolean,
     val obbFiles: List<String>,
     val accessible: Boolean,
-)
+    /** The installed package, when the caller could ask the package manager. */
+    val apk: GameInstall? = null,
+) {
+    /**
+     * AIO build: a big APK and no OBB at all. The audio lives in the APK, so a
+     * missing `main.*.obb` is the normal state, not a broken install.
+     */
+    val aio: Boolean get() = apk?.aio == true && obbFiles.isEmpty()
+}
 
 object GamePaths {
     const val PACKAGE = "com.rockstargames.gtasa"
@@ -37,7 +45,7 @@ object GamePaths {
     fun isPluginLibrary(name: String): Boolean =
         name.startsWith("libgttradio") && name.endsWith(".so")
 
-    fun detect(): GameStatus {
+    fun detect(apk: GameInstall? = null): GameStatus {
         val dataDir = dataDirCandidates().firstOrNull { File(it).isDirectory }
         val obbDir = listOf(
             "/storage/emulated/0/Android/obb/$PACKAGE",
@@ -63,6 +71,7 @@ object GamePaths {
             pluginInstalled = plugin,
             obbFiles = obbs,
             accessible = dataDir != null && File(dataDir).canRead(),
+            apk = apk,
         )
     }
 }

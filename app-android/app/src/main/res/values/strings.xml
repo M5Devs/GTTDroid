@@ -24,6 +24,8 @@
     <string name="home_plugin_installed">plugin installed</string>
     <string name="home_plugin_missing">plugin missing</string>
     <string name="home_obb_files">%1$d OBB files</string>
+    <string name="home_obb_not_needed">not needed (AIO APK)</string>
+    <string name="home_game_aio">AIO APK (%1$s) — no OBB needed</string>
     <string name="home_storage">Storage</string>
     <string name="home_free">Free space</string>
     <string name="home_total">Total space</string>
@@ -216,7 +218,7 @@
         <item quantity="one">%d file</item>
         <item quantity="other">%d files</item>
     </plurals>
-    <string name="err_no_original">GTA: SA has not unpacked its audio yet. Start the game once (or pick main.*.obb in OBB Tools), then tap Apply again.</string>
+    <string name="err_no_original">No station archive found. GTTDroid checked files/audio/STREAMS, main.*.obb and the installed game APK; open Technical details for what each one holds. Start the game once (or pick main.*.obb in OBB Tools), then tap Apply again. Nothing was changed.</string>
     <string name="err_write_failed">Android blocked writing to the game folder. Grant access below, then tap Apply again. Nothing was changed.</string>
     <string name="err_no_space">Not enough space: this install needs %1$s and the phone has %2$s free. Nothing was changed.</string>
     <string name="game_folder_granted">Game folder granted</string>
@@ -225,6 +227,7 @@
     <string name="access_title">Storage access</string>
     <string name="access_checking">Checking what this device allows…</string>
     <string name="access_ready">Ready to write</string>
+    <string name="access_ready_shizuku">Ready via Shizuku</string>
     <string name="access_need_permission">Storage permission needed</string>
     <string name="access_blocked">Game folder is blocked</string>
     <string name="access_target">Target folder</string>
@@ -233,6 +236,7 @@
     <string name="access_os_scoped">%1$d · scoped storage</string>
     <string name="access_write">Write test</string>
     <string name="access_write_ok">passed</string>
+    <string name="access_write_shizuku">via Shizuku shell</string>
     <string name="access_mode">Install path</string>
     <string name="access_mode_direct">Direct file</string>
     <string name="access_mode_shizuku">Shizuku</string>

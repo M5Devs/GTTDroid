@@ -33,6 +33,7 @@ import com.m5dev.gttdroid.domain.DEFAULT_STATION_CODE
 import com.m5dev.gttdroid.domain.GTA_STATIONS
 import com.m5dev.gttdroid.domain.PackOutcome
 import com.m5dev.gttdroid.domain.RadioDiff
+import com.m5dev.gttdroid.domain.RefreshDebouncer
 import com.m5dev.gttdroid.domain.ScanReport
 import com.m5dev.gttdroid.domain.SpacePlan
 import com.m5dev.gttdroid.domain.StationAudioProfile
@@ -181,7 +182,7 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
         /* Drop our own stale scratch files before reporting free space. */
         job = viewModelScope.launch {
             installer.cleanStaleTemp()
-            refreshAccessNow()
+            probeAccess()
             refreshProfile()
             val plan = currentSpace(_ui.value)
             _ui.update { it.copy(space = plan) }
@@ -531,7 +532,7 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
             }
             val station = stationOrDefault(state.stationCode)
             val access = state.access ?: run {
-                refreshAccessNow()
+                probeAccess()
                 _ui.value.access
             }
             val mode = state.mode ?: access?.preferred
@@ -632,7 +633,7 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
                 } else {
                     _ui.value.space
                 }
-                refreshAccessNow()
+                probeAccess()
                 _ui.update {
                     it.copy(
                         busy = false,
@@ -663,15 +664,25 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    /* Resume, a binder event and a permission result arrive as a burst; each
+     * probe spawns `sh -c true` when Shizuku is authorized. One per burst. */
+    private val accessRefresher = RefreshDebouncer(viewModelScope) { probeAccess() }
+
     /**
-     * Re-reads permission/legacy/Shizuku/SAF state and picks a mode. Cheap
-     * enough to call on every resume: one mkdirs + a one-byte probe.
+     * Re-reads permission/legacy/Shizuku/SAF state and picks a mode. Debounced,
+     * and always on Dispatchers.IO: nothing here may touch the main thread.
      */
     fun refreshAccess() {
-        viewModelScope.launch { refreshAccessNow() }
+        accessRefresher.request()
     }
 
-    private suspend fun refreshAccessNow() {
+    /** Explicit "Refresh" tap: immediate, and the cached shell answer is dropped. */
+    fun refreshAccessNow() {
+        ShizukuSupport.resetProbe()
+        accessRefresher.requestNow()
+    }
+
+    private suspend fun probeAccess() {
         val report = withContext(Dispatchers.IO) {
             StorageAccess.report(
                 getApplication(),

@@ -24,6 +24,8 @@
     <string name="home_plugin_installed">الإضافة مثبتة</string>
     <string name="home_plugin_missing">الإضافة غير مثبتة</string>
     <string name="home_obb_files">%1$d ملفات OBB</string>
+    <string name="home_obb_not_needed">غير مطلوب (نسخة AIO)</string>
+    <string name="home_game_aio">نسخة AIO (%1$s) — لا حاجة إلى OBB</string>
     <string name="home_storage">التخزين</string>
     <string name="home_free">المساحة الحرة</string>
     <string name="home_total">المساحة الكلية</string>
@@ -224,7 +226,7 @@
         <item quantity="many">%d ملفًا</item>
         <item quantity="other">%d ملف</item>
     </plurals>
-    <string name="err_no_original">لم تفكّ GTA: SA ضغط ملفاتها الصوتية بعد. شغّل اللعبة مرة واحدة (أو اختر main.*.obb في أدوات OBB) ثم اضغط تطبيق مجددًا.</string>
+    <string name="err_no_original">لم يُعثر على أرشيف المحطة. فحص GTTDroid مجلد files/audio/STREAMS وmain.*.obb وتطبيق اللعبة المثبّت؛ افتح التفاصيل التقنية لترى ما يحتويه كل منها. شغّل اللعبة مرة واحدة (أو اختر main.*.obb في أدوات OBB) ثم اضغط تطبيق. لم يتغيّر أي شيء.</string>
     <string name="err_write_failed">منع أندرويد الكتابة في مجلد اللعبة. امنح الوصول أدناه ثم اضغط تطبيق مجددًا. لم يتغيّر أي شيء.</string>
     <string name="err_no_space">المساحة غير كافية: يحتاج هذا التثبيت %1$s والمتاح في الهاتف %2$s. لم يتغيّر أي شيء.</string>
     <string name="game_folder_granted">تم منح الوصول إلى مجلد اللعبة</string>
@@ -233,6 +235,7 @@
     <string name="access_title">الوصول إلى التخزين</string>
     <string name="access_checking">جارٍ فحص ما يسمح به هذا الجهاز…</string>
     <string name="access_ready">جاهز للكتابة</string>
+    <string name="access_ready_shizuku">جاهز عبر Shizuku</string>
     <string name="access_need_permission">إذن التخزين مطلوب</string>
     <string name="access_blocked">مجلد اللعبة محجوب</string>
     <string name="access_target">المجلد الهدف</string>
@@ -241,6 +244,7 @@
     <string name="access_os_scoped">%1$d · تخزين مقيّد</string>
     <string name="access_write">اختبار الكتابة</string>
     <string name="access_write_ok">ناجح</string>
+    <string name="access_write_shizuku">عبر أوامر Shizuku</string>
     <string name="access_mode">مسار التثبيت</string>
     <string name="access_mode_direct">ملف مباشر</string>
     <string name="access_mode_shizuku">Shizuku</string>

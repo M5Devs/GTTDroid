@@ -13,6 +13,37 @@ for someone reading the release page, in English and Arabic.
 Not tagged yet: this is the experimental build pushed to CI for the Oppo A73
 (Android 12) and Oppo A15 (Android 10) test pass.
 
+### Added
+
+* **AIO installs work.** GTA: SA `2.11.277` (2.46 GB) ships without
+  `main.*.obb`; its station archives live in `base.apk`. `RadioInstaller` now
+  tries the OBB, then the installed APK (`sourceDir` plus every
+  `splitSourceDirs`), then `files/audio/STREAMS`, all through the same
+  byte-range window. Nothing is extracted and the 2.46 GB APK is never copied.
+  A DEFLATE asset inside the APK is reported as `DEFLATE, only STORE entries
+  can be streamed` instead of "the game has not unpacked its audio", and a
+  failed lookup lists every path tried, its readability, the entry count and
+  the `.osw` names each archive holds.
+* **Home recognises an AIO install**: `AIO APK (2.46 GB) — no OBB needed`, with
+  the OBB row reading `not needed (AIO APK)` instead of "missing".
+* **Restore original works for AIO too**: the revert marker gained an `apk`
+  origin, so the vanilla station is re-extracted from the APK and no 60 MB copy
+  is parked on the phone.
+
+### Changed
+
+* **Storage Access is green when Shizuku is ready.** The card derives one
+  headline — `READY_DIRECT`, `READY_SHIZUKU` ("Ready via Shizuku"),
+  `NEED_PERMISSION`, `BLOCKED` — so the pill, the amber highlight and the
+  explanation can no longer disagree with the action button. On Android 11+
+  the always-`false` direct write no longer reads as "blocked" when a granted
+  Shizuku shell can write; the mode chips stay available.
+* **No more lag after Shizuku connects.** The shell probe result is cached and
+  dropped only by an explicit **Refresh**, a binder event or a permission
+  change, and a `RefreshDebouncer` turns a burst of resumes, binder events and
+  permission results into one probe on `Dispatchers.IO`. A debug build logs a
+  stack trace if a probe ever runs on the main thread.
+
 ### Fixed
 
 * **Shizuku reported NOT_RUNNING while Shizuku was running.** The app never

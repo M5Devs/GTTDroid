@@ -11,6 +11,8 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import com.m5dev.gttdroid.domain.ApkAttempt
+import com.m5dev.gttdroid.domain.ApkStations
 import com.m5dev.gttdroid.domain.AudioTarget
 import com.m5dev.gttdroid.domain.InstallEstimate
 import com.m5dev.gttdroid.domain.ObbStationHit
@@ -31,12 +33,13 @@ import java.io.IOException
 /**
  * Installs a custom station into GTA: SA.
  *
- * Single-copy pipeline: the vanilla `<code>.osw` is read from
- * `files/audio/STREAMS`, from the granted SAF tree, or straight out of
- * `main.*.obb` through a byte-range window, and the rebuilt archive is
- * streamed once into `<code>.osw.tmp` next to the destination. Nothing goes
- * through the app cache, nothing is copied twice, and the `.tmp` files are
- * renamed into place only after the last byte was written.
+ * Single-copy pipeline: the vanilla `<code>.osw` is read straight out of
+ * `main.*.obb`, out of the installed game APK (AIO builds have no OBB), from
+ * `files/audio/STREAMS`, or from the granted SAF tree — always through a
+ * byte-range window — and the rebuilt archive is streamed once into
+ * `<code>.osw.tmp` next to the destination. Nothing goes through the app
+ * cache, nothing is copied twice, and the `.tmp` files are renamed into place
+ * only after the last byte was written.
  *
  * Space: slots share one payload per unique track (gtt-core dedupes), so a
  * 53 MB compilation costs ~53 MB and not ~860 MB. [estimate] reports the exact
@@ -123,6 +126,14 @@ class RadioInstaller(
     }
 
     private fun treeUri(): Uri? = prefs.gameFilesUri?.let { Uri.parse(it) }
+
+    /**
+     * Why the APK lookup failed, archive by archive. Filled by [openFromApks]
+     * and quoted by [sourceDiagnostics], so "DEFLATE asset" never reads as
+     * "the game has not unpacked its audio".
+     */
+    @Volatile
+    private var apkNotes: List<String> = emptyList()
 
     /**
      * Size of the archive an install would write, or null without a source.
@@ -219,7 +230,7 @@ class RadioInstaller(
     ): InstallResult = withContext(Dispatchers.IO) {
         onStage(Stage.EXTRACTING)
         val estimate = estimate(code, tracksDir, obbUri, target)
-            ?: throw InstallException(Failure.NO_ORIGINAL)
+            ?: throw noOriginal(code)
         /* Leftovers from an earlier run would hide free space, but the staging
          * folder of *this* install lives in the cache too: only the parts that
          * cannot be the current selection are swept. */
@@ -277,6 +288,7 @@ class RadioInstaller(
         if (probe != null) appendLine(probe.describe())
         appendLine("shizuku=${ShizukuSupport.state(context)} shell=${ShizukuSupport.shellReady()}")
         appendLine("safTree=${treeUri() != null}")
+        appendLine("apk=${GameApk.peek()?.archives?.joinToString(",") { "${it.name}:${it.bytes}" } ?: "unknown"}")
     }.trimEnd()
 
     private fun writeBlocked(dir: File, probe: WriteProbe?): InstallException {
@@ -304,11 +316,14 @@ class RadioInstaller(
         val fromObb = hadOriginal && runCatching {
             openFromObb(code, obbUri)?.use { true } ?: false
         }.getOrDefault(false)
-        if (fromObb) {
+        val fromApk = hadOriginal && !fromObb && runCatching {
+            openFromApks(code)?.use { true } ?: false
+        }.getOrDefault(false)
+        if (fromObb || fromApk) {
             File(backup, "$code.osw").delete()
             File(backup, "$code.osw.idx").delete()
         }
-        File(backup, "state.txt").writeText(Revert.marker(hadOriginal, fromObb))
+        File(backup, "state.txt").writeText(Revert.marker(hadOriginal, fromObb, fromApk))
     }
 
     /**
@@ -321,24 +336,27 @@ class RadioInstaller(
         scratch.deleteRecursively()
         if (!scratch.mkdirs()) return null
         val out = File(scratch, "$code.osw")
-        val descriptor = obbDescriptor(obbUri) ?: return null
-        descriptor.use { obb ->
-            val hit = findInObb(obb.fd, code) ?: return null
-            val entry = hit.name
-            if (!hit.found || entry == null) return null
-            val result = runCatching {
-                openForWrite(out).use { pfd ->
-                    runGtt {
-                        withNativeOp { op ->
-                            GttNative.zipExtract(obb.fd, entry, pfd.fd, op, null)
-                        }
+        val source = openFromObb(code, obbUri) ?: openFromApks(code) ?: return null
+        val entry = (source as? Source.InObb)?.entry ?: run {
+            source.close()
+            return null
+        }
+        val src = source as Source.InObb
+        val result = runCatching {
+            openForWrite(out).use { pfd ->
+                runGtt {
+                    withNativeOp { op ->
+                        GttNative.zipExtract(src.obb.fd, entry, pfd.fd, op, null)
                     }
                 }
-            }.getOrNull() ?: return null
+            }
+        }.getOrNull()
+        src.close()
+        if (result == null || result is GttResult.Err) {
             if (result is GttResult.Err) {
                 ErrorCenter.log("Radio restore", "cannot extract $entry: ${result.error.message}")
-                return null
             }
+            return null
         }
         return out.takeIf { it.length() > 0L }
     }
@@ -362,13 +380,14 @@ class RadioInstaller(
         try {
             val marker = state.readText().trim()
             val fromObb = marker.startsWith(Revert.OBB)
-            val osw = if (fromObb) {
+            val fromApk = marker.startsWith(Revert.APK)
+            val osw = if (fromObb || fromApk) {
                 extractOriginal(code, obbUri) ?: return@withContext false
             } else {
                 File(backup, "$code.osw")
             }
-            val keptOriginal = marker.startsWith(Revert.COPY) || fromObb
-            val idx = File(backup, "$code.osw.idx").takeIf { !fromObb }
+            val keptOriginal = marker.startsWith(Revert.COPY) || fromObb || fromApk
+            val idx = File(backup, "$code.osw.idx").takeIf { !fromObb && !fromApk }
             val ok = when {
                 keptOriginal && !osw.isFile -> false
                 keptOriginal -> when {
@@ -535,19 +554,18 @@ class RadioInstaller(
         }
     }
 
-    /** STREAMS first, the SAF tree second, the OBB last. */
     /**
      * The station the game plays, for reading *and* for profiling.
      *
-     * The OBB is tried first on purpose: `files/audio/STREAMS/<CODE>.osw` may
-     * already be our own output from an earlier Apply, and feeding that back
-     * in carries its drift forward (slots we rewrote, a format that shrank a
-     * step each time) until the game plays the track at the wrong speed. The
-     * local copy is only the fallback for phones where the OBB cannot be
-     * opened.
+     * The immutable archives come first on purpose: `files/audio/STREAMS/` may
+     * already hold our own output from an earlier Apply, and feeding that back
+     * in carries its drift forward until the game plays the track at the wrong
+     * speed. So: OBB, then the installed APK (an AIO build has no OBB at all),
+     * then the local copy, then the SAF tree.
      */
     private suspend fun openSource(code: String, obbUri: Uri?): Source? {
         openFromObb(code, obbUri)?.let { return it }
+        openFromApks(code)?.let { return it }
         val file = stationFile(code)
         if (file != null) {
             val osw = openRead(file) ?: return null
@@ -581,10 +599,23 @@ class RadioInstaller(
         return Source.InObb(descriptor, hit.name)
     }
 
-    private suspend fun findInObb(fd: Int, code: String): ObbStationHit? {
+    private suspend fun findInObb(fd: Int, code: String): ObbStationHit? =
+        findStation(fd, code, "osw", "OBB")
+
+    /**
+     * `zipFindStation` on any ZIP: the OBB or one of the game's APKs. Case
+     * insensitive, separator agnostic, and it reports the ZIP method so a
+     * DEFLATE asset can be named as such.
+     */
+    private suspend fun findStation(
+        fd: Int,
+        code: String,
+        extension: String,
+        label: String,
+    ): ObbStationHit? {
         val result = runGtt {
             withNativeOp { op ->
-                ObbStationHit.parse(GttNative.zipFindStation(fd, code, "osw", op))
+                ObbStationHit.parse(GttNative.zipFindStation(fd, code, extension, op))
             }
         }
         val hit = (result as? GttResult.Ok)?.value ?: return null
@@ -592,11 +623,105 @@ class RadioInstaller(
             val samples = hit.samples.take(10).joinToString(", ")
             ErrorCenter.log(
                 "Radio install",
-                "no $code.osw in the OBB (${hit.entries} entries); .osw paths seen: $samples",
+                "no $code.osw in the $label (${hit.entries} entries); .osw paths seen: $samples",
             )
         }
         return hit
     }
+
+    /**
+     * The station inside the installed game APK, for AIO builds that ship
+     * without `main.*.obb` (GTA: SA 2.11.277 and later on some stores).
+     *
+     * `base.apk` and every `splitSourceDirs` entry are tried in order and the
+     * first STORE entry wins: an APK is a ZIP, so the same byte-range window
+     * that reads the OBB reads it too — the 2.46 GB file is never copied out.
+     * A DEFLATE asset is reported as DEFLATE, not as a missing file.
+     */
+    private suspend fun openFromApks(code: String): Source? {
+        val install = GameApk.install(context)
+        if (install == null) {
+            apkNotes = listOf("${GamePaths.PACKAGE}: not installed")
+            return null
+        }
+        val notes = mutableListOf<String>()
+        for (archive in install.archives) {
+            val fd = openRead(File(archive.path))
+            if (fd == null) {
+                notes += "${archive.name}: cannot open (${archive.bytes} bytes)"
+                continue
+            }
+            /* A split the OS will not read, or an archive gtt-core refuses
+             * (ZIP64, multi-disk), must not abort the scan. */
+            val hit = runCatching { findStation(fd.fd, code, "osw", archive.name) }
+                .getOrElse { error ->
+                    ErrorCenter.log("Radio install", "${archive.name}: ${error.message}")
+                    null
+                }
+            val choice = ApkStations.choose(listOf(ApkAttempt(archive, hit)))
+            notes += choice.notes
+            if (choice.found) {
+                /* Some repacked APKs carry a separate index next to the
+                 * archive; the ZIP layout is self-describing, so it is only
+                 * worth a line in the report. */
+                val index = runCatching { findStation(fd.fd, code, "osw.idx", archive.name) }
+                    .getOrNull()
+                notes += if (index?.found == true) {
+                    "${archive.name}: companion index ${index.name} (ignored, ZIP layout)"
+                } else {
+                    "${archive.name}: no $code.osw.idx"
+                }
+                apkNotes = notes
+                ErrorCenter.log(
+                    "Radio install",
+                    "station ${choice.entry} streamed from ${archive.name}",
+                )
+                return Source.InObb(fd, choice.entry!!)
+            }
+            fd.close()
+        }
+        apkNotes = notes
+        return null
+    }
+
+    /** NO_ORIGINAL, with what was actually checked and why each one failed. */
+    private suspend fun noOriginal(code: String): InstallException = InstallException(
+        Failure.NO_ORIGINAL,
+        diagnostics = sourceDiagnostics(code),
+    )
+
+    /**
+     * The copyable answer to "why is there no station": every location tried,
+     * the number of entries seen, and the `.osw` names each archive really
+     * holds — enough to tell a packaged AIO build from an unpacked install.
+     */
+    private suspend fun sourceDiagnostics(code: String): String = buildString {
+        appendLine("station=$code.osw")
+        appendLine("checked STREAMS:")
+        for (dir in STREAMS_DIRS) {
+            val file = File(dir, "$code.osw")
+            appendLine("  ${file.path} -> file=${file.isFile} readable=${file.canRead()}")
+        }
+        appendLine("checked SAF tree: ${treeUri() != null}")
+        appendLine("checked OBB:")
+        val obbs = GamePaths.detect().obbFiles
+        if (obbs.isEmpty()) {
+            appendLine("  (no .obb under Android/obb/${GamePaths.PACKAGE})")
+        } else {
+            obbs.forEach { path ->
+                val readable = openRead(File(path))?.use { true } ?: false
+                appendLine("  $path -> readable=$readable")
+            }
+        }
+        appendLine("checked installed APK:")
+        val install = GameApk.install(context)
+        if (install == null) {
+            appendLine("  ${GamePaths.PACKAGE}: not installed")
+        } else {
+            install.archives.forEach { appendLine("  ${it.path} (${it.bytes} bytes)") }
+            apkNotes.forEach { appendLine("  $it") }
+        }
+    }.trimEnd()
 
     private fun obbDescriptor(uri: Uri?): ParcelFileDescriptor? {
         if (uri != null) {
@@ -625,7 +750,7 @@ class RadioInstaller(
         val tmpIdx = File(dir, "$code.osw.idx.tmp")
         tmpOsw.delete()
         tmpIdx.delete()
-        val source = openSource(code, obbUri) ?: throw InstallException(Failure.NO_ORIGINAL)
+        val source = openSource(code, obbUri) ?: throw noOriginal(code)
         try {
             val outcome = source.use { src ->
                 val built = openForWrite(tmpOsw).use { oswPfd ->
@@ -699,7 +824,7 @@ class RadioInstaller(
         }
         val stageOsw = File(stage, "$code.osw")
         val stageIdx = File(stage, "$code.osw.idx")
-        val source = openSource(code, obbUri) ?: throw InstallException(Failure.NO_ORIGINAL)
+        val source = openSource(code, obbUri) ?: throw noOriginal(code)
         val outcome = try {
             source.use { src ->
                 openForWrite(stageOsw).use { oswPfd ->
@@ -779,7 +904,7 @@ class RadioInstaller(
             ?: throw InstallException(Failure.WRITE_FAILED)
         val tmpIdxUri = SafFiles.createFileUnder(context, tree, tmpIdxRel)
             ?: throw InstallException(Failure.WRITE_FAILED)
-        val source = openSource(code, obbUri) ?: throw InstallException(Failure.NO_ORIGINAL)
+        val source = openSource(code, obbUri) ?: throw noOriginal(code)
         try {
             val outcome = source.use { src ->
                 val oswPfd = SafFiles.openDescriptor(context, tmpOswUri, "rw")

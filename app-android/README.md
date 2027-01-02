@@ -116,6 +116,40 @@ means renaming the native symbols too, otherwise every call fails with
 `UnsatisfiedLinkError` — `nm -D lib/armeabi-v7a/libgttdroid.so` must list
 `Java_com_m5dev_gttdroid_native_GttNative_version` and friends.
 
+## Where the vanilla station comes from
+
+`RadioInstaller.openSource()` asks three places, in this order, and streams the
+archive through a byte-range window in every case — nothing is extracted:
+
+1. `Android/obb/<game>/main.*.obb` (and `patch.*.obb`), located case- and
+   layout-insensitively inside the ZIP.
+2. **The installed game APK** — `PackageManager.getApplicationInfo(...).sourceDir`
+   plus every `splitSourceDirs` entry. GTA: SA **2.11.277 "AIO"** (2.46 GB) has
+   no `main.*.obb` at all: its `assets/audio/streams/<CODE>.osw` lives inside
+   `base.apk`, and an APK is a ZIP, so the same window reads it. Handing the
+   2.46 GB file around is never necessary and never happens.
+3. `files/audio/STREAMS/<CODE>.osw` (direct, Shizuku or the SAF tree), which may
+   already be our own earlier output — hence last.
+
+The APK scan tries `base.apk` first, then each split, and accepts the first
+entry whose ZIP method is **STORE**. An asset compressed with DEFLATE cannot be
+windowed, so it is reported as exactly that —
+
+```
+base.apk: assets/audio/streams/CH.osw is DEFLATE, only STORE entries can be streamed
+```
+
+— instead of "the game has not unpacked its audio". When nothing is found
+anywhere, the error's **Technical details** list every path tried, whether it
+was readable, how many entries each archive had, and the `.osw` names it really
+contains, so an unpacked install and a packaged AIO build look different.
+
+A `GameStatus` with a >500 MB APK and no OBB is flagged as AIO: Home shows
+`AIO APK (2.46 GB) — no OBB needed` and the OBB row reads `not needed (AIO APK)`
+instead of "missing". `Revert` gains an `apk` marker, so *Restore original*
+re-extracts the vanilla station from the APK exactly as it does from the OBB,
+without keeping a 60 MB copy on the phone.
+
 ## Storage access
 
 | Android | How a station reaches `Android/data/<game>/files/audio/STREAMS` | Notes |
@@ -135,6 +169,22 @@ a one-byte `<CODE>.probe` write (deleted immediately, errno kept:
 install/start/grant → SAF picker). The same card is on the Home dashboard and
 above the Radio Studio install step, so both always agree, and it refreshes on
 `ON_RESUME` so returning from Settings is enough.
+
+The card's headline is derived once (`StorageReport.headline`) so it cannot
+contradict the button: `READY_DIRECT` (green, a plain `File` write passed),
+`READY_SHIZUKU` (green, "Ready via Shizuku" — the binder is granted *and* a
+shell really answers), `NEED_PERMISSION` (amber, runtime grant missing) or
+`BLOCKED` (amber, nothing can write). On Android 11+ a direct write is always
+`false`, which used to read as "blocked" on a phone where Shizuku had already
+been granted; that copy is only shown when no path exists at all.
+
+Probing is cheap on purpose, because it used to run after every resume, binder
+event and permission result: the shell answer (`sh -c true` through Shizuku) is
+cached and dropped only by an explicit **Refresh**, a binder event or a
+permission change, and `RefreshDebouncer` collapses a burst of requests into one
+probe on `Dispatchers.IO`. Nothing in `StorageAccess`, `ShizukuSupport` or
+`GameApk` touches the main thread; a debug build logs a stack trace the moment
+it does.
 
 Every write failure carries those lines as **Technical details** under the
 banner (copyable), and the install itself streams once into

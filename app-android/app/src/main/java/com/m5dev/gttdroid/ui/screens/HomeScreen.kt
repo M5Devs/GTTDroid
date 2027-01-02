@@ -157,7 +157,7 @@ fun HomeScreen(
                         positive = !isLowStorage(ui.freeBytes),
                         warning = isLowStorage(ui.freeBytes),
                     )
-                    LinkButton(stringResource(R.string.home_refresh)) { vm.refresh() }
+                    LinkButton(stringResource(R.string.home_refresh)) { vm.refreshNow() }
                 }
             }
         }
@@ -180,7 +180,11 @@ fun HomeScreen(
                 )
                 KeyValueRow(
                     label = stringResource(R.string.home_obb_dir),
-                    value = game?.obbDir ?: stringResource(R.string.home_missing),
+                    value = when {
+                        game?.obbDir != null -> game.obbDir
+                        game?.aio == true -> stringResource(R.string.home_obb_not_needed)
+                        else -> stringResource(R.string.home_missing)
+                    },
                 )
                 KeyValueRow(
                     label = stringResource(R.string.home_mods_dir),
@@ -210,6 +214,18 @@ fun HomeScreen(
                 if (game != null && game.obbFiles.isNotEmpty()) {
                     Text(
                         text = stringResource(R.string.home_obb_files, game.obbFiles.size),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                /* AIO build (2.11.277+): the station archives live in the APK,
+                 * so "no OBB" is the expected state, not a missing install. */
+                if (game?.aio == true) {
+                    Text(
+                        text = stringResource(
+                            R.string.home_game_aio,
+                            ltr(formatBytes(game.apk?.totalBytes ?: 0L)),
+                        ),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -292,7 +308,7 @@ fun HomeScreen(
                          * foreground; a tap here re-runs pingBinder() instead
                          * of waiting for the next resume. */
                         SecondaryButton(stringResource(R.string.home_refresh)) {
-                            vm.refresh()
+                            vm.refreshNow()
                         }
                     }
                     ShizukuState.PERMISSION_NEEDED -> {

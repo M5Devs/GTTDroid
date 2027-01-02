@@ -52,6 +52,22 @@ data class WriteProbe(val mkdirs: String, val probe: String, val ok: Boolean) {
  *   the Oppo A15 among them) refuse it even on API 29. Then the archive can
  *   only be placed by Shizuku (shell) or through a user-granted SAF tree.
  */
+/**
+ * What the Storage Access card should say, derived once so the card cannot
+ * disagree with the action button: on Android 11+ a direct `File` write is
+ * always false, and "blocked" was wrong copy when Shizuku had already been
+ * granted and its shell answered.
+ */
+enum class AccessHeadline {
+    READY_DIRECT,
+    READY_SHIZUKU,
+    NEED_PERMISSION,
+    BLOCKED,
+    ;
+
+    val ready: Boolean get() = this == READY_DIRECT || this == READY_SHIZUKU
+}
+
 data class StorageReport(
     val sdkInt: Int,
     val legacy: Boolean,
@@ -81,6 +97,17 @@ data class StorageReport(
         }
 
     val blocked: Boolean get() = preferred == null
+
+    /** Shizuku is granted *and* its shell answers: writes will work through it. */
+    val viaShizuku: Boolean get() = preferred == StorageMode.SHIZUKU
+
+    val headline: AccessHeadline
+        get() = when {
+            write.ok -> AccessHeadline.READY_DIRECT
+            viaShizuku -> AccessHeadline.READY_SHIZUKU
+            needsRuntimePermission -> AccessHeadline.NEED_PERMISSION
+            else -> AccessHeadline.BLOCKED
+        }
 
     fun action(): AccessAction = StorageAccess.actionFor(this)
 

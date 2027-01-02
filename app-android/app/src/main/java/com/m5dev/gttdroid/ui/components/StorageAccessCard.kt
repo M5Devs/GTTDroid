@@ -21,6 +21,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.m5dev.gttdroid.R
 import com.m5dev.gttdroid.data.AccessAction
+import com.m5dev.gttdroid.data.AccessHeadline
 import com.m5dev.gttdroid.data.ShizukuState
 import com.m5dev.gttdroid.data.StorageMode
 import com.m5dev.gttdroid.data.StorageReport
@@ -45,7 +46,9 @@ fun StorageAccessCard(
     SectionCard(
         title = stringResource(R.string.access_title),
         modifier = modifier,
-        highlight = report != null && !report.write.ok,
+        /* Amber only when nothing can write. Shizuku READY is a green state,
+         * not a warning: on Android 11+ direct access is never available. */
+        highlight = report != null && !report.headline.ready,
     ) {
         if (report == null) {
             Text(
@@ -56,14 +59,17 @@ fun StorageAccessCard(
             return@SectionCard
         }
         val action = report.action()
+        val ready = report.headline.ready
         StatusPill(
-            text = when {
-                report.write.ok -> stringResource(R.string.access_ready)
-                report.needsRuntimePermission -> stringResource(R.string.access_need_permission)
-                else -> stringResource(R.string.access_blocked)
+            text = when (report.headline) {
+                AccessHeadline.READY_DIRECT -> stringResource(R.string.access_ready)
+                AccessHeadline.READY_SHIZUKU -> stringResource(R.string.access_ready_shizuku)
+                AccessHeadline.NEED_PERMISSION ->
+                    stringResource(R.string.access_need_permission)
+                AccessHeadline.BLOCKED -> stringResource(R.string.access_blocked)
             },
-            positive = report.write.ok,
-            warning = !report.write.ok && report.needsRuntimePermission,
+            positive = ready,
+            warning = report.headline == AccessHeadline.NEED_PERMISSION,
         )
         KeyValueRow(stringResource(R.string.access_target), report.targetDir)
         KeyValueRow(
@@ -75,17 +81,17 @@ fun StorageAccessCard(
         )
         KeyValueRow(
             stringResource(R.string.access_write),
-            if (report.write.ok) {
-                stringResource(R.string.access_write_ok)
-            } else {
-                report.write.describe()
+            when {
+                report.write.ok -> stringResource(R.string.access_write_ok)
+                report.viaShizuku -> stringResource(R.string.access_write_shizuku)
+                else -> report.write.describe()
             },
         )
         KeyValueRow(
             stringResource(R.string.access_mode),
             modeLabel(mode ?: report.preferred),
         )
-        if (!report.write.ok) {
+        if (!ready) {
             Text(
                 text = stringResource(
                     if (report.needsRuntimePermission) {
@@ -143,7 +149,7 @@ fun StorageAccessCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        if (!report.write.ok && report.shizuku == ShizukuState.READY && !report.shizukuShell) {
+        if (!ready && report.shizuku == ShizukuState.READY && !report.shizukuShell) {
             Text(
                 text = stringResource(R.string.access_shizuku_no_shell),
                 style = MaterialTheme.typography.labelSmall,
@@ -152,7 +158,7 @@ fun StorageAccessCard(
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             report.preferred?.let { preferred ->
-                if (!report.write.ok) {
+                if (!ready) {
                     Text(
                         text = stringResource(
                             R.string.access_preferred,

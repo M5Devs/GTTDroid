@@ -21,6 +21,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import com.m5dev.gttdroid.BuildConfig
 import java.io.File
 
 enum class ShizukuState {
@@ -97,6 +98,7 @@ object ShizukuSupport {
      * installed; one remote call plus one `sh -c true` when it is.
      */
     fun probe(context: Context): ShizukuProbe {
+        warnIfMainThread("probe")
         /* Spelled as an API-29 comparison so lint (and the reader) can see that
          * nothing below it may touch ShizukuBridge. */
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return ShizukuProbe()
@@ -188,10 +190,10 @@ object ShizukuSupport {
 
     private fun dispatch(event: ShizukuEvent) {
         /* A binder that came or went invalidates the cached shell answer. */
-        if (event == ShizukuEvent.BINDER_RECEIVED || event == ShizukuEvent.BINDER_DEAD) {
-            shellReadyCache = null
+        if (event != ShizukuEvent.PERMISSION_DENIED && event != ShizukuEvent.PERMISSION_GRANTED) {
+            shellProbe = null
         }
-        Log.i(TAG, "event=$event ping=${pingQuietly()}")
+        Log.i(TAG, "event=$event")
         val callback = watcher ?: return
         if (Looper.myLooper() == Looper.getMainLooper()) {
             callback(event)
@@ -200,18 +202,20 @@ object ShizukuSupport {
         }
     }
 
-    private fun pingQuietly(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
-        return try {
-            ShizukuBridge.pingBinder()
-        } catch (error: Throwable) {
-            false
-        }
-    }
-
     /** Drops the cached shell answer so the next probe really runs `true`. */
     fun resetProbe() {
-        shellReadyCache = null
+        shellProbe = null
+    }
+
+    /**
+     * Storage and Shizuku probing belongs on Dispatchers.IO. This is a cheap
+     * tripwire, not a policy: a debug build logs the stack the first time a
+     * call slips through on the main thread.
+     */
+    private fun warnIfMainThread(what: String) {
+        if (!BuildConfig.DEBUG) return
+        if (Looper.myLooper() != Looper.getMainLooper()) return
+        Log.w(TAG, "$what ran on the main thread", Throwable("main-thread probe"))
     }
 
     /* ------------------------------------------------------------- permission */
@@ -276,17 +280,22 @@ object ShizukuSupport {
         runShell(args.joinToString(" ") { quote(it) })
 
     @Volatile
-    private var shellReadyCache: Boolean? = null
+    private var shellProbe: Boolean? = null
 
     /**
      * True when the shell bridge really answers. Shizuku can report READY while
      * the client API exposes no process method; callers must not promise a
      * Shizuku write before this returns true.
+     *
+     * Both answers are cached: spawning `sh -c true` through Shizuku costs a
+     * process, and every resume used to pay for it. The cache is dropped only
+     * by [resetProbe] (explicit Refresh), a binder event or a permission
+     * change, which is exactly when the answer can differ.
      */
     fun shellReady(): Boolean {
-        if (shellReadyCache == true) return true
+        shellProbe?.let { return it }
         val ok = runShell("true") == 0
-        if (ok) shellReadyCache = true
+        shellProbe = ok
         return ok
     }
 

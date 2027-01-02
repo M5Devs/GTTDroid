@@ -8,6 +8,7 @@
 package com.m5dev.gttdroid
 
 import com.m5dev.gttdroid.data.AccessAction
+import com.m5dev.gttdroid.data.AccessHeadline
 import com.m5dev.gttdroid.data.ShizukuState
 import com.m5dev.gttdroid.data.StorageAccess
 import com.m5dev.gttdroid.data.StorageMode
@@ -161,6 +162,47 @@ class StorageAccessTest {
         assertFalse(StorageAccess.declaresWrite(30))
         assertTrue(StorageAccess.declaresRead(32))
         assertFalse(StorageAccess.declaresRead(33))
+    }
+
+    /**
+     * The Oppo A73 report: Android 12, Shizuku running and authorized, so the
+     * card must read "Ready via Shizuku" — a green pill — and not the blocked
+     * warning copy. Direct File access is `false` on every Android 11+ phone.
+     */
+    @Test
+    fun android12WithShizukuReadyReadsAsReadyNotBlocked() {
+        val a73 = report(shizuku = ShizukuState.READY, shell = true)
+        assertEquals(StorageMode.SHIZUKU, a73.preferred)
+        assertTrue(a73.viaShizuku)
+        assertEquals(AccessHeadline.READY_SHIZUKU, a73.headline)
+        assertTrue(a73.headline.ready)
+        assertFalse(a73.needsRuntimePermission)
+        assertEquals(AccessAction.NONE, a73.action())
+    }
+
+    @Test
+    fun directWriteWinsOverShizukuWhenBothWork() {
+        val both = report(probe = "ok", writable = true, shizuku = ShizukuState.READY, shell = true)
+        assertEquals(AccessHeadline.READY_DIRECT, both.headline)
+        assertFalse(both.viaShizuku)
+    }
+
+    @Test
+    fun shizukuWithoutAWorkingShellIsNotReady() {
+        /* READY is the binder state; the shell is the part that actually copies. */
+        val noShell = report(shizuku = ShizukuState.READY, shell = false)
+        assertFalse(noShell.viaShizuku)
+        assertEquals(AccessHeadline.BLOCKED, noShell.headline)
+        assertFalse(noShell.headline.ready)
+
+        val denied = report(shizuku = ShizukuState.PERMISSION_NEEDED)
+        assertEquals(AccessHeadline.BLOCKED, denied.headline)
+    }
+
+    @Test
+    fun missingGrantAndDeadEndAreDifferentHeadlines() {
+        assertEquals(AccessHeadline.NEED_PERMISSION, report(sdk = 29, legacy = true).headline)
+        assertEquals(AccessHeadline.BLOCKED, report(sdk = 33, declared = false).headline)
     }
 
     @Test
