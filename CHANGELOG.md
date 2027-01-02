@@ -74,6 +74,21 @@ assets are DEFLATE.
   but reporting no APK path — and the report prints it instead of a bare "not
   installed". A JVM test compares `GamePaths.PACKAGE` with the `<queries>`
   block, and CI checks `aapt2 dump xmltree` on the built APK.
+* **`copy=cp failed` on a phone where Shizuku was READY.** Shizuku runs
+  commands as `uid 2000` (`adb shell`), which cannot open this app's private
+  folder (`/data/user/0/<app>`, mode 0700, SELinux `app_data_file`), so
+  `cp /data/user/0/…/station_stage/MH/MH.osw …/STREAMS/MH.osw` could never
+  work however good the grant was. The app now opens the staged file itself
+  and streams it into the shell's stdin in 64 KiB windows
+  (`mkdir -p … && cat > <dst>.tmp && mv -f <dst>.tmp <dst>`), for the `.osw`,
+  the `.osw.idx` and `gtt_radio.ini`, with backups streamed the other way via
+  `cat`. Exit codes and the shell's `stderr` reach Technical details
+  (`write MH.osw: exit=1: Permission denied` instead of a bare `cp failed`),
+  the staged pair is verified locally before it is sent, the landed size is
+  confirmed with `wc -c`, a failed transfer never leaves `<dst>.tmp` behind,
+  and a failure after the rename puts the backed-up original back. Installs
+  also use the lower-case `streams` folder when the game's own install has one,
+  so an AIO 2.11.277 does not get a second folder it never reads.
 * **The banner showed "not found" for archives that were found but
   unreadable.** `InstallException` now carries the native one-liner
   (`GTT_ERR_…: …`), the banner prints it, and Technical details repeats it
@@ -121,6 +136,11 @@ listing all twelve.
 * **The banner tells the truth.** `InstallException` carries the native
   one-liner (`GTT_ERR_…: …`), so "found but unreadable" no longer reads as
   "not found"; Technical details repeats it above the archive report.
+* **Shizuku installs work on the A73.** Shizuku is `uid 2000`, which cannot
+  read GTTDroid's private staging folder, so placing a rebuilt station failed
+  with `cp failed` while Home said READY. The archive is now streamed into the
+  shell (`cat >`), verified before sending, size-checked with `wc -c`, and a
+  failure quotes the shell's own reason instead of just "copy failed".
 * Also in 1.2.0, from the 1.1.0 CI build: AIO installs (no `main.*.obb`),
   Shizuku no longer reported `NOT_RUNNING` while it runs, and the Arabic
   storage card no longer prints `أندرويد d$1%`.
@@ -148,6 +168,16 @@ GTA: SA بحجم 2.46 جيجا بتعدّي 2 جيجا قبل أول محطة، 
   `com.rockstargames.gtasa: not installed`، وزرار **افتح اللعبة** ما كانش
   بيعمل حاجة. `<queries>` بقى فيه اللعبة جنب Shizuku، وخطوة في CI بتتأكد
   من ده بـ `aapt2 dump xmltree` على الـ APK المبني.
+* **التثبيت بـShizuku بقى شغّال على A73.** Shizuku بيشغّل الأوامر بـ
+  `uid 2000` (زي `adb shell`)، ومش قادر يفتح مجلد التطبيق الخاص
+  (`/data/user/0/<app>`)، فكان `cp` من مجلد التحضير بيفشل بـ`cp failed`
+  رغم إن Shizuku READY. دلوقتي التطبيق بيقرا الملف بنفسه وبيبعته في stdin
+  بتاع الشل بنوافذ 64 كيلو (`cat > <dst>.tmp && mv -f`)، لنفس الحاجة
+  `.osw` و`.osw.idx` و`gtt_radio.ini`، والنسخ الاحتياطي بيتسحب بـ`cat`.
+  كود الخروج ورسالة `stderr` بتوصل للتفاصيل التقنية (`exit=1: Permission
+  denied` بدل `cp failed`)، والزوج بيتأكد محليًا قبل ما يتبعت، والحجم بعد
+  النقل بيتأكد بـ`wc -c`، وأي فشل بيرجّع الأصل من الباكب. ولو المجلد
+  `streams` بالحروف الصغيرة موجود، التثبيت بيستخدمه هو.
 * **اللافتة بتقول الحقيقة.** `InstallException` بقى شايل سطر المكتبة الأصلية
   (`GTT_ERR_…: …`)، فـ«موجود بس مش مقروء» مش هيتقري «مش موجود»؛
   والتفاصيل التقنية بتعيده فوق تقرير الأرشيفات.

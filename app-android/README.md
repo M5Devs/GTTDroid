@@ -243,6 +243,39 @@ every event, and its **Refresh** button drops the cached shell answer so
 `GTTDroid/Shizuku: event=BINDER_RECEIVED ping=true`, so `adb logcat -s
 GTTDroid/Shizuku` shows the sequence when a device still misbehaves.
 
+### Shizuku is uid 2000: stream into the shell, never `cp` out of staging
+
+Shizuku runs commands as `adb shell` (`uid 2000`), which **cannot open the
+app's private folder** (`/data/user/0/<app>/…`, mode 0700, SELinux
+`app_data_file`). A `cp /data/user/0/<app>/files/station_stage/MH/MH.osw
+/storage/emulated/0/Android/data/com.rockstargames.gtasa/files/audio/STREAMS/MH.osw`
+therefore fails with `Permission denied` however good the grant is — the exact
+`copy=cp failed` line from the Oppo A73 report.
+
+`ShizukuSupport` never passes a private path to the shell as an input any more:
+
+| Direction | Command | Who opens the file |
+|---|---|---|
+| app → game | `mkdir -p '<dir>' && cat > '<dst>.tmp' && mv -f '<dst>.tmp' '<dst>'` | the app streams 64 KiB windows into the process's stdin |
+| game → app (backup) | `cat '<src>'` | the app reads stdout into its own file |
+| verify | `wc -c < '<dst>'` | the shell, so a landed file is proven whole without reading it back |
+
+`ShizukuShell` builds that text (POSIX single-quote escaping, unit-tested
+against a real `/bin/sh`), `ShellStream.pump()` moves the bytes, and
+`ShizukuSupport.ShellResult` carries the exit code plus the shell's `stderr`
+into Technical details — `write MH.osw: exit=1: Permission denied` instead of
+`cp failed`. A failed transfer removes `<dst>.tmp` (the rename never happens),
+and a failed size check writes the backed-up original back.
+
+Both the `.osw` and the `.osw.idx` go through the same path, and so does
+`gtt_radio.ini` and a Custom Radio folder. The staged pair is verified locally
+by `verifyInstalled()` *before* it is sent, which is the last moment its
+content can be checked.
+
+The station folder is chosen from what the shell sees: if `files/audio/streams`
+(lower-case, as an AIO 2.11.277 package stores it) already exists it wins,
+otherwise `STREAMS` is created.
+
 Large files are never loaded into RAM: every engine call streams through a
 64 KB buffer over a duplicated file descriptor, and operations can be cancelled
 from the UI (`opCancel`).
