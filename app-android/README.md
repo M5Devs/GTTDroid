@@ -119,7 +119,8 @@ means renaming the native symbols too, otherwise every call fails with
 ## Where the vanilla station comes from
 
 `RadioInstaller.openSource()` asks three places, in this order, and streams the
-archive through a byte-range window in every case — nothing is extracted:
+archive through a byte-range window — nothing is extracted unless the APK
+stores that one asset as DEFLATE:
 
 1. `Android/obb/<game>/main.*.obb` (and `patch.*.obb`), located case- and
    layout-insensitively inside the ZIP.
@@ -131,18 +132,24 @@ archive through a byte-range window in every case — nothing is extracted:
 3. `files/audio/STREAMS/<CODE>.osw` (direct, Shizuku or the SAF tree), which may
    already be our own earlier output — hence last.
 
-The APK scan tries `base.apk` first, then each split, and accepts the first
-entry whose ZIP method is **STORE**. An asset compressed with DEFLATE cannot be
-windowed, so it is reported as exactly that —
+The APK scan tries `base.apk` first, then each split, and takes the first entry
+it can read:
 
-```
-base.apk: assets/audio/streams/CH.osw is DEFLATE, only STORE entries can be streamed
-```
+* **STORE** — read in place through a byte-range window (the OBB path), zero
+  copies.
+* **DEFLATE** — `aapt2` compresses every asset whose extension is not in its
+  no-compress list, and `.osw` is not in it, so a store-built APK has the
+  station at method 8. That one entry is inflated once into
+  `cache/station-<CODE>.osw` by gtt-core's in-tree inflater (64 KiB windows,
+  32 KiB history; flat RSS) and then read like a local file. The scratch is
+  deleted when the install finishes and swept at the next start.
+* any other method — named as such (`method=12`) instead of "not found".
 
-— instead of "the game has not unpacked its audio". When nothing is found
-anywhere, the error's **Technical details** list every path tried, whether it
-was readable, how many entries each archive had, and the `.osw` names it really
-contains, so an unpacked install and a packaged AIO build look different.
+When nothing is found anywhere, the error's **Technical details** list every
+path tried, whether it was readable, how many entries each archive had, the
+`.osw` names it really contains, and the last native refusal
+(`GTT_ERR_…: …`), so an unpacked install, a packaged AIO build and an archive
+gtt-core refused look different.
 
 A `GameStatus` with a >500 MB APK and no OBB is flagged as AIO: Home shows
 `AIO APK (2.46 GB) — no OBB needed` and the OBB row reads `not needed (AIO APK)`

@@ -22,6 +22,8 @@
 #define GTT_ZIP_SIG_EOCD64_LOCATOR 0x07064b50u
 
 #define GTT_ZIP_EOCD_SIZE 22u
+#define GTT_ZIP_EOCD64_SIZE 56u
+#define GTT_ZIP_EOCD64_LOCATOR_SIZE 20u
 #define GTT_ZIP_LOCAL_SIZE 30u
 #define GTT_ZIP_CENTRAL_SIZE 46u
 #define GTT_ZIP_MAX_COMMENT 65535u
@@ -52,6 +54,8 @@ struct gtt_zip {
     uint64_t append_offset; /* absolute: where new local headers go */
     uint16_t disk_no;
     uint16_t cd_disk;
+    /* ZIP64 record present: readable, but replace/compact stay ZIP32. */
+    int zip64;
     uint32_t total_entries;
     uint8_t *comment;
     uint16_t comment_len;

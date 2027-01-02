@@ -53,6 +53,7 @@ set(GTT_SOURCES
   src/zip_obb/gtt_zip_parse.c
   src/zip_obb/gtt_zip_lookup.c
   src/zip_obb/gtt_zip_patch.c
+  src/zip_obb/gtt_inflate.c
   src/osw/gtt_osw.c
   src/osw/gtt_osw_pack.c
   src/osw/gtt_osw_unpack.c

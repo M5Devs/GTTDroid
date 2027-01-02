@@ -451,7 +451,15 @@ fun RadioStudioScreen(vm: RadioStudioViewModel = viewModel()) {
                     error = false,
                     warning = true,
                     text = when (failure) {
-                        RadioInstaller.Failure.NO_ORIGINAL -> stringResource(R.string.err_no_original)
+                        /* The native refusal, in the banner: "not found" must
+                         * not stand in for "found but unreadable". */
+                        RadioInstaller.Failure.NO_ORIGINAL -> ui.errorReason?.let { reason ->
+                            stringResource(R.string.err_no_original_reason, ltr(reason))
+                        } ?: stringResource(
+                            R.string.err_no_original,
+                            ltr("files/audio/STREAMS"),
+                            ltr("main.*.obb"),
+                        )
                         RadioInstaller.Failure.PERMISSION ->
                             stringResource(R.string.err_permission, Build.VERSION.SDK_INT)
                         RadioInstaller.Failure.BLOCKED ->

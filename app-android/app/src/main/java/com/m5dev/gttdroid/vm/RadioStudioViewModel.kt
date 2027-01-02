@@ -93,6 +93,8 @@ data class StudioUi(
     val message: String? = null,
     val error: String? = null,
     val errorKey: RadioInstaller.Failure? = null,
+    /** Why, in one line, when the failure came from the native layer. */
+    val errorReason: String? = null,
     val success: ApplySuccess? = null,
     val needsGameAccess: Boolean = false,
     val space: SpacePlan? = null,
@@ -574,6 +576,7 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
                     busy = true,
                     error = null,
                     errorKey = null,
+                    errorReason = null,
                     message = null,
                     success = null,
                     stage = RadioInstaller.Stage.EXTRACTING,
@@ -641,6 +644,7 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
                         progress = null,
                         error = null,
                         errorKey = error.failure,
+                        errorReason = error.reason,
                         diagnostics = error.diagnostics ?: it.access?.details(),
                         needsGameAccess = error.failure == RadioInstaller.Failure.WRITE_FAILED ||
                             error.failure == RadioInstaller.Failure.BLOCKED ||
@@ -704,7 +708,9 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
     /** Remembers the user's choice between direct, Shizuku and SAF. */
     fun chooseMode(mode: StorageMode) {
         prefs.storageMode = mode.name
-        _ui.update { it.copy(mode = mode, errorKey = null, diagnostics = null) }
+        _ui.update {
+            it.copy(mode = mode, errorKey = null, errorReason = null, diagnostics = null)
+        }
     }
 
     /** Call right before launching the runtime permission dialog. */
@@ -736,13 +742,16 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
         _ui.update {
             it.copy(
                 errorKey = null,
+                errorReason = null,
                 message = getApplication<Application>().getString(R.string.access_settings_hint),
             )
         }
     }
 
     fun clearError() {
-        _ui.update { it.copy(errorKey = null, error = null, diagnostics = null) }
+        _ui.update {
+            it.copy(errorKey = null, errorReason = null, error = null, diagnostics = null)
+        }
     }
 
     /** Removes the override (or puts the backed-up original back). */

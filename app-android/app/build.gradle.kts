@@ -32,11 +32,11 @@ android {
          * is loaded below API 29 (see data/ShizukuBridge.kt). */
         minSdk = 21
         targetSdk = 35
-        /* major * 10000 + minor * 100 + patch -> 1.0.0 = 10000. 1.1.0 is an
-         * experimental build (Shizuku binder delivery + the Arabic storage
-         * line), so it takes the next code, 10001, rather than 10100. */
-        versionCode = 10001
-        versionName = "1.1.0"
+        /* major * 10000 + minor * 100 + patch -> 1.0.0 = 10000. 1.1.0 was an
+         * experimental CI build that took the next code, 10001 (never
+         * tagged), so 1.2.0 continues at 10002 rather than 10100. */
+        versionCode = 10002
+        versionName = "1.2.0"
 
         ndk {
             abiFilters += listOf("armeabi-v7a", "arm64-v8a")

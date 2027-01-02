@@ -226,7 +226,8 @@
         <item quantity="many">%d ملفًا</item>
         <item quantity="other">%d ملف</item>
     </plurals>
-    <string name="err_no_original">لم يُعثر على أرشيف المحطة. فحص GTTDroid مجلد files/audio/STREAMS وmain.*.obb وتطبيق اللعبة المثبّت؛ افتح التفاصيل التقنية لترى ما يحتويه كل منها. شغّل اللعبة مرة واحدة (أو اختر main.*.obb في أدوات OBB) ثم اضغط تطبيق. لم يتغيّر أي شيء.</string>
+    <string name="err_no_original">لم يُعثر على أرشيف المحطة. فحص GTTDroid المجلد %1$s والملف %2$s وتطبيق اللعبة المثبّت؛ افتح التفاصيل التقنية لترى ما يحتويه كل منها. شغّل اللعبة مرة واحدة (أو اختر %2$s في أدوات OBB) ثم اضغط تطبيق. لم يتغيّر أي شيء.</string>
+    <string name="err_no_original_reason">لم يُعثر على أرشيف المحطة (%1$s). افتح التفاصيل التقنية لترى تقرير كل أرشيف. لم يتغيّر أي شيء.</string>
     <string name="err_write_failed">منع أندرويد الكتابة في مجلد اللعبة. امنح الوصول أدناه ثم اضغط تطبيق مجددًا. لم يتغيّر أي شيء.</string>
     <string name="err_no_space">المساحة غير كافية: يحتاج هذا التثبيت %1$s والمتاح في الهاتف %2$s. لم يتغيّر أي شيء.</string>
     <string name="game_folder_granted">تم منح الوصول إلى مجلد اللعبة</string>

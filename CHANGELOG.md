@@ -4,14 +4,17 @@ All notable changes to GTTDroid. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-The block between the `release:v1.0.0` markers below is what
-`.github/workflows/release.yml` attaches to the GitHub Release, so it is written
-for someone reading the release page, in English and Arabic.
+The block between the `release:vX.Y.Z` markers of each section is what
+`.github/workflows/release.yml` attaches to that tag's GitHub Release, so it is
+written for someone reading the release page, in English and Arabic.
 
-## [1.1.0] - unreleased
+## [1.2.0] - 2026-12-29
 
-Not tagged yet: this is the experimental build pushed to CI for the Oppo A73
-(Android 12) and Oppo A15 (Android 10) test pass.
+`1.1.0` was cut as an experimental CI build and never tagged; everything in it
+is part of this release. The headline is the archive layer: a real Oppo A73
+running GTA: SA `2.11.277` had all twelve stations on disk and GTTDroid still
+said "no station archive found", because that APK is ZIP64 and its `.osw`
+assets are DEFLATE.
 
 ### Added
 
@@ -20,10 +23,9 @@ Not tagged yet: this is the experimental build pushed to CI for the Oppo A73
   tries the OBB, then the installed APK (`sourceDir` plus every
   `splitSourceDirs`), then `files/audio/STREAMS`, all through the same
   byte-range window. Nothing is extracted and the 2.46 GB APK is never copied.
-  A DEFLATE asset inside the APK is reported as `DEFLATE, only STORE entries
-  can be streamed` instead of "the game has not unpacked its audio", and a
-  failed lookup lists every path tried, its readability, the entry count and
-  the `.osw` names each archive holds.
+  A lookup that fails lists every path tried, its readability, the entry count
+  and the `.osw` names each archive holds, and the banner quotes the native
+  refusal instead of hiding it behind "not found".
 * **Home recognises an AIO install**: `AIO APK (2.46 GB) — no OBB needed`, with
   the OBB row reading `not needed (AIO APK)` instead of "missing".
 * **Restore original works for AIO too**: the revert marker gained an `apk`
@@ -46,6 +48,24 @@ Not tagged yet: this is the experimental build pushed to CI for the Oppo A73
 
 ### Fixed
 
+* **"Station archive not found" on a real Oppo A73 (AIO 2.11.277), with all
+  twelve stations present.** Two gaps in gtt-core, both hit by that archive:
+  the ZIP reader only understood ZIP32, and extraction only understood STORE
+  entries. A 2.46 GB APK has its Central Directory past 2 GiB, so the EOCD was
+  rejected before a single name was read (`GTT_ERR_ZIP64` was swallowed and the
+  UI said "not found"); an APK built with default compression stores
+  `assets/audio/streams/*.osw` as DEFLATE (aapt2's no-compress list does not
+  cover `.osw`), which no byte-range window can read. gtt-core now reads
+  ZIP64 (EOCD64, locator, `0x0001` extras, 64-bit offsets) and inflates DEFLATE
+  entries in 64 KiB windows of its own, so `mh.osw` is found at any offset and
+  read without loading the archive into RAM. ZIP64 stays read-only for
+  replace/compact, which rewrite 32-bit fields. New tests build a sparse
+  2.3 GB archive (ZIP32 and ZIP64) and a 512 KiB DEFLATE stream; both prove
+  the lookup and flat RSS.
+* **The banner showed "not found" for archives that were found but
+  unreadable.** `InstallException` now carries the native one-liner
+  (`GTT_ERR_…: …`), the banner prints it, and Technical details repeats it
+  above the archive-by-archive report.
 * **Shizuku reported NOT_RUNNING while Shizuku was running.** The app never
   received the binder because `rikka.shizuku.ShizukuProvider` was missing from
   `AndroidManifest.xml`: `Shizuku.pingBinder()` stayed `false` no matter what
@@ -62,6 +82,60 @@ Not tagged yet: this is the experimental build pushed to CI for the Oppo A73
   (`installed`, `ping`, `permission`, `shell`, `uid`) instead of one
   `shizuku=NOT_RUNNING` line, and log each binder event under the
   `GTTDroid/Shizuku` logcat tag.
+
+<!-- release:v1.2.0:start -->
+
+## GTTDroid 1.2.0 — the station is found on the A73 too
+
+Two fixes in the archive layer, both found on a real phone. A 2.46 GB AIO build
+of GTA: SA is past 2 GiB before its first station and ships its `.osw` files
+compressed, and GTTDroid handled neither: it could only read ZIP32 and only
+extract uncompressed entries. The result was the worst kind of message — "no
+station archive found" about archives that were right there, with ZArchiver
+listing all twelve.
+
+* **ZIP64, read.** EOCD64, its locator, the `0x0001` extra field and 64-bit
+  offsets. Any AIO APK at any size now lists and extracts. In-place
+  replace/compact still refuse ZIP64, because they rewrite 32-bit fields.
+* **DEFLATE, inflated in 64 KiB windows.** `aapt2` compresses every asset that
+  is not on its no-compress list, and `.osw` is not on it. gtt-core now carries
+  its own inflater (flat RSS, 32 KiB history), so a DEFLATE station in an APK
+  is read instead of reported missing.
+* **The banner tells the truth.** `InstallException` carries the native
+  one-liner (`GTT_ERR_…: …`), so "found but unreadable" no longer reads as
+  "not found"; Technical details repeats it above the archive report.
+* Also in 1.2.0, from the 1.1.0 CI build: AIO installs (no `main.*.obb`),
+  Shizuku no longer reported `NOT_RUNNING` while it runs, and the Arabic
+  storage card no longer prints `أندرويد d$1%`.
+
+Still no root, still no game assets in the repository, still GPL-3.0-or-later.
+
+---
+
+## GTTDroid 1.2.0 — المحطة بتتلاقى على A73 كمان
+
+إصلاحين في طبقة الأرشيف، الاتنين اتلاقوا على موبايل حقيقي. نسخة AIO من
+GTA: SA بحجم 2.46 جيجا بتعدّي 2 جيجا قبل أول محطة، وبتشحن ملفات `.osw`
+مضغوطة، وGTTDroid ما كانش بيعرف يقرا الاتنين: كان بيقرا ZIP32 بس، وكان
+بيستخرج الملفات غير المضغوطة بس. النتيجة كانت أسوأ رسالة ممكنة — «لم يُعثر
+على أرشيف المحطة» عن أرشيفات موجودة فعلًا، وZArchiver بيعرض الاتناشر محطة.
+
+* **ZIP64 للقراءة.** EOCD64 واللوكيتر وحقل `0x0001` والإزاحات 64-بت. أي APK
+  AIO بأي حجم بقى بيتسرد ويتفك. التعديل في المكان وcompact لسه بيرفضوا
+  ZIP64، لأنهم بيعيدوا كتابة حقول 32-بت.
+* **DEFLATE بفك ضغط في نوافذ 64 كيلو.** `aapt2` بيضغط كل ملف مش في قائمة
+  «ماتضغطهوش»، و`.osw` مش فيها. gtt-core بقى فيه فاك ضغط خاص بيه (ذاكرة
+  ثابتة، تاريخ 32 كيلو)، فمحطة DEFLATE جوّه APK بتتقرا بدل ما تتقال مفقودة.
+* **اللافتة بتقول الحقيقة.** `InstallException` بقى شايل سطر المكتبة الأصلية
+  (`GTT_ERR_…: …`)، فـ«موجود بس مش مقروء» مش هيتقري «مش موجود»؛
+  والتفاصيل التقنية بتعيده فوق تقرير الأرشيفات.
+* وكمان في 1.2.0، من بناء 1.1.0 التجريبي: تثبيت AIO (من غير
+  `main.*.obb`)، وShizuku مش بيقول `NOT_RUNNING` وهو شغّال، وكارت التخزين
+  بالعربي مش بيطبع `أندرويد d$1%` خلاص.
+
+لسه من غير روت، ولسه مفيش أي أصول لعبة في المستودع، ولسه GPL-3.0-or-later.
+
+<!-- release:v1.2.0:end -->
 
 ## [1.0.0] - 2026-12-29
 

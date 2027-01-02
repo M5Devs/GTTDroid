@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import com.m5dev.gttdroid.domain.ApkAttempt
+import com.m5dev.gttdroid.domain.ApkPlan
 import com.m5dev.gttdroid.domain.ApkStations
 import com.m5dev.gttdroid.domain.AudioTarget
 import com.m5dev.gttdroid.domain.InstallEstimate
@@ -28,6 +29,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.Closeable
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.IOException
 
 /**
@@ -35,10 +38,11 @@ import java.io.IOException
  *
  * Single-copy pipeline: the vanilla `<code>.osw` is read straight out of
  * `main.*.obb`, out of the installed game APK (AIO builds have no OBB), from
- * `files/audio/STREAMS`, or from the granted SAF tree — always through a
- * byte-range window — and the rebuilt archive is streamed once into
+ * `files/audio/STREAMS`, or from the granted SAF tree — through a byte-range
+ * window, or, when the APK stores that asset as DEFLATE, by inflating the one
+ * entry into cache scratch — and the rebuilt archive is streamed once into
  * `<code>.osw.tmp` next to the destination. Nothing goes through the app
- * cache, nothing is copied twice, and the `.tmp` files are renamed into place
+ * heap, nothing is copied twice, and the `.tmp` files are renamed into place
  * only after the last byte was written.
  *
  * Space: slots share one payload per unique track (gtt-core dedupes), so a
@@ -63,6 +67,8 @@ class RadioInstaller(
 
     class InstallException(
         val failure: Failure,
+        /** Why, in one line: "<GTT_ERR_...>: <native message>". Banner-sized. */
+        val reason: String? = null,
         val neededBytes: Long = 0,
         val freeBytes: Long = 0,
         /** Exact target/OS/permission/mkdirs/errno lines shown under the banner. */
@@ -134,6 +140,10 @@ class RadioInstaller(
      */
     @Volatile
     private var apkNotes: List<String> = emptyList()
+
+    /** The last native refusal seen while looking for a station, one line. */
+    @Volatile
+    private var lastSourceError: String? = null
 
     /**
      * Size of the archive an install would write, or null without a source.
@@ -245,7 +255,7 @@ class RadioInstaller(
         ).map { Storage.freeBytes(it) }.firstOrNull { it > 0 } ?: -1L
         val needed = estimate.totalBytes + if (mode != StorageMode.DIRECT) backupBytes(code) else 0L
         if (!hasEnoughSpace(free, needed)) {
-            throw InstallException(Failure.NO_SPACE, needed, free)
+            throw InstallException(Failure.NO_SPACE, neededBytes = needed, freeBytes = free)
         }
 
         val listener = ProgressListener { done, total -> onProgress(done, total) }
@@ -317,7 +327,7 @@ class RadioInstaller(
             openFromObb(code, obbUri)?.use { true } ?: false
         }.getOrDefault(false)
         val fromApk = hadOriginal && !fromObb && runCatching {
-            openFromApks(code)?.use { true } ?: false
+            apkStationExists(code)
         }.getOrDefault(false)
         if (fromObb || fromApk) {
             File(backup, "$code.osw").delete()
@@ -337,28 +347,40 @@ class RadioInstaller(
         if (!scratch.mkdirs()) return null
         val out = File(scratch, "$code.osw")
         val source = openFromObb(code, obbUri) ?: openFromApks(code) ?: return null
-        val entry = (source as? Source.InObb)?.entry ?: run {
-            source.close()
-            return null
-        }
-        val src = source as Source.InObb
-        val result = runCatching {
-            openForWrite(out).use { pfd ->
-                runGtt {
-                    withNativeOp { op ->
-                        GttNative.zipExtract(src.obb.fd, entry, pfd.fd, op, null)
+        val ok = source.use { src ->
+            when (src) {
+                is Source.InObb -> {
+                    val result = runCatching {
+                        openForWrite(out).use { pfd ->
+                            runGtt {
+                                withNativeOp { op ->
+                                    GttNative.zipExtract(src.obb.fd, src.entry, pfd.fd, op, null)
+                                }
+                            }
+                        }
+                    }.getOrNull()
+                    if (result is GttResult.Err) {
+                        ErrorCenter.log(
+                            "Radio restore",
+                            "cannot extract ${src.entry}: ${result.error.message}",
+                        )
                     }
+                    result is GttResult.Ok
                 }
+                /* A DEFLATE APK asset, or the STREAMS copy: a plain file the
+                 * caller is about to place. Copy it before [use] deletes it. */
+                is Source.Local -> runCatching {
+                    openForWrite(out).use { output ->
+                        FileOutputStream(output.fileDescriptor).use { to ->
+                            FileInputStream(src.osw.fileDescriptor).use { from ->
+                                from.copyTo(to, COPY_BUFFER)
+                            }
+                        }
+                    }
+                }.isSuccess
             }
-        }.getOrNull()
-        src.close()
-        if (result == null || result is GttResult.Err) {
-            if (result is GttResult.Err) {
-                ErrorCenter.log("Radio restore", "cannot extract $entry: ${result.error.message}")
-            }
-            return null
         }
-        return out.takeIf { it.length() > 0L }
+        return out.takeIf { ok && it.isFile && it.length() > 0L }
     }
 
     /**
@@ -539,10 +561,13 @@ class RadioInstaller(
         class Local(
             val osw: ParcelFileDescriptor,
             val idx: ParcelFileDescriptor?,
+            /** Cache file an inflated AIO station was written to, if any. */
+            val scratch: File? = null,
         ) : Source() {
             override fun close() {
                 idx?.close()
                 osw.close()
+                scratch?.delete()
             }
         }
 
@@ -564,6 +589,7 @@ class RadioInstaller(
      * then the local copy, then the SAF tree.
      */
     private suspend fun openSource(code: String, obbUri: Uri?): Source? {
+        lastSourceError = null
         openFromObb(code, obbUri)?.let { return it }
         openFromApks(code)?.let { return it }
         val file = stationFile(code)
@@ -618,6 +644,12 @@ class RadioInstaller(
                 ObbStationHit.parse(GttNative.zipFindStation(fd, code, extension, op))
             }
         }
+        (result as? GttResult.Err)?.let { failure ->
+            /* The ZIP layer refused the archive itself (bad EOCD, multi-disk,
+             * ...). Record it: "not found" must never hide "unreadable". */
+            lastSourceError = "${failure.error.name}: ${failure.error.message}"
+            ErrorCenter.log("Radio install", "zipFindStation on $label: $lastSourceError")
+        }
         val hit = (result as? GttResult.Ok)?.value ?: return null
         if (!hit.found) {
             val samples = hit.samples.take(10).joinToString(", ")
@@ -633,10 +665,12 @@ class RadioInstaller(
      * The station inside the installed game APK, for AIO builds that ship
      * without `main.*.obb` (GTA: SA 2.11.277 and later on some stores).
      *
-     * `base.apk` and every `splitSourceDirs` entry are tried in order and the
-     * first STORE entry wins: an APK is a ZIP, so the same byte-range window
-     * that reads the OBB reads it too — the 2.46 GB file is never copied out.
-     * A DEFLATE asset is reported as DEFLATE, not as a missing file.
+     * `base.apk` and every `splitSourceDirs` entry are tried in order. An APK
+     * is a ZIP, so a STOREd station is read through the same byte-range window
+     * the OBB uses and the 2.46 GB file is never copied out. An APK built with
+     * default compression carries the station as DEFLATE, which no window can
+     * seek in: that one entry is inflated once into cache scratch (a 28 MB
+     * station, streamed in 64 KiB windows) and then read like a local file.
      */
     private suspend fun openFromApks(code: String): Source? {
         val install = GameApk.install(context)
@@ -672,11 +706,29 @@ class RadioInstaller(
                     "${archive.name}: no $code.osw.idx"
                 }
                 apkNotes = notes
-                ErrorCenter.log(
-                    "Radio install",
-                    "station ${choice.entry} streamed from ${archive.name}",
-                )
-                return Source.InObb(fd, choice.entry!!)
+                when (choice.plan) {
+                    ApkPlan.STREAM -> {
+                        ErrorCenter.log(
+                            "Radio install",
+                            "station ${choice.entry} streamed from ${archive.name}",
+                        )
+                        return Source.InObb(fd, choice.entry!!)
+                    }
+                    ApkPlan.INFLATE -> {
+                        val local = inflateStation(fd.fd, choice.entry!!, code)
+                        fd.close()
+                        if (local != null) {
+                            ErrorCenter.log(
+                                "Radio install",
+                                "${choice.entry} inflated from ${archive.name} " +
+                                    "into ${local.scratch?.length() ?: 0L} bytes of cache",
+                            )
+                            return local
+                        }
+                        continue
+                    }
+                    null -> Unit
+                }
             }
             fd.close()
         }
@@ -684,9 +736,75 @@ class RadioInstaller(
         return null
     }
 
+    /**
+     * Whether any installed archive holds the station, without inflating it:
+     * the backup marker only needs to know that a revert can find the original
+     * again, not the bytes themselves.
+     */
+    private suspend fun apkStationExists(code: String): Boolean {
+        val install = GameApk.install(context) ?: return false
+        for (archive in install.archives) {
+            val fd = openRead(File(archive.path)) ?: continue
+            val hit = runCatching { findStation(fd.fd, code, "osw", archive.name) }
+                .getOrNull()
+            fd.close()
+            if (hit != null && ApkStations.choose(listOf(ApkAttempt(archive, hit))).found) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /**
+     * Writes a DEFLATE station out of an APK into cache scratch.
+     *
+     * The inflater streams in 64 KiB windows straight to the file, so the 28 MB
+     * archive never sits in RAM; the caller closes [Source] and the file goes
+     * with it. Only DEFLATE entries take this path — a STORE entry is streamed
+     * in place.
+     */
+    private suspend fun inflateStation(apkFd: Int, entry: String, code: String): Source.Local? {
+        val scratch = File(context.cacheDir, "station-$code.osw")
+        scratch.delete()
+        val out = runCatching {
+            ParcelFileDescriptor.open(
+                scratch,
+                ParcelFileDescriptor.MODE_CREATE or
+                    ParcelFileDescriptor.MODE_READ_WRITE or
+                    ParcelFileDescriptor.MODE_TRUNCATE,
+            )
+        }.getOrNull()
+        if (out == null) {
+            lastSourceError = "cannot create ${scratch.name} in cache"
+            ErrorCenter.log("Radio install", "inflate: $lastSourceError")
+            return null
+        }
+        val result = runGtt {
+            withNativeOp { op -> GttNative.zipExtract(apkFd, entry, out.fd, op, null) }
+        }
+        val written = (result as? GttResult.Ok)?.value
+        out.close()
+        if (written == null) {
+            (result as? GttResult.Err)?.let { failure ->
+                lastSourceError = "${failure.error.name}: ${failure.error.message}"
+                ErrorCenter.log("Radio install", "inflate $entry: $lastSourceError")
+            }
+            scratch.delete()
+            return null
+        }
+        val osw = openRead(scratch)
+        if (osw == null) {
+            lastSourceError = "cannot reopen inflated ${scratch.name}"
+            scratch.delete()
+            return null
+        }
+        return Source.Local(osw, null, scratch)
+    }
+
     /** NO_ORIGINAL, with what was actually checked and why each one failed. */
     private suspend fun noOriginal(code: String): InstallException = InstallException(
         Failure.NO_ORIGINAL,
+        reason = lastSourceError,
         diagnostics = sourceDiagnostics(code),
     )
 
@@ -697,6 +815,7 @@ class RadioInstaller(
      */
     private suspend fun sourceDiagnostics(code: String): String = buildString {
         appendLine("station=$code.osw")
+        lastSourceError?.let { appendLine("native error: $it") }
         appendLine("checked STREAMS:")
         for (dir in STREAMS_DIRS) {
             val file = File(dir, "$code.osw")
@@ -1039,6 +1158,9 @@ class RadioInstaller(
 
     private companion object {
         const val REPLACE_MIN_BYTES = 800L * 1024L
+
+        /** Copy window for scratch files; 64 KiB, the same as gtt-core's. */
+        const val COPY_BUFFER = 64 * 1024
         const val ERROR_NO_SPACE = 19
         const val STREAMS_REL = "audio/STREAMS"
         val TEMP_SUFFIXES = listOf(".osw.tmp", ".osw.idx.tmp")

@@ -110,7 +110,7 @@ int cmd_zip_list(const char *path) {
                 "size", "crc32", "offset", "name");
     for (size_t i = 0; i < gtt_zip_count(zip); ++i) {
         const gtt_zip_entry *e = gtt_zip_entry_at(zip, i);
-        std::printf("%-8zu %-8s %10" PRIu32 " %10" PRIX32 " %10" PRIu64
+        std::printf("%-8zu %-8s %10" PRIu64 " %10" PRIX32 " %10" PRIu64
                     "  %s\n",
                     i, method_name(e->method), e->compressed_size, e->crc32,
                     e->data_offset, e->name);
