@@ -7,6 +7,17 @@
 <h1 align="center">Grand Theft Toolkit for Android</h1>
 <p align="center"><em>A modding toolkit for the Android releases of GTA: San Andreas</em></p>
 
+<p align="center">
+  <a href="https://github.com/M5Devs/GTTDroid/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/M5Devs/GTTDroid/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="LICENSE"><img alt="License: GPL-3.0-or-later" src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue"></a>
+  <img alt="Platform" src="https://img.shields.io/badge/platform-Android%207.0%2B-3DDC84">
+  <img alt="No assets" src="https://img.shields.io/badge/game%20assets-none-lightgrey">
+</p>
+
+> **العربية** — GTTDroid صندوق أدوات حر لتعديل إصدارات أندرويد من لعبة GTA: San Andreas.
+> يضيف موسيقاك إلى محطة راديو داخل اللعبة بثلاث نقرات، بدون روت وبدون إضافات،
+> ويحتوي المستودع على الشيفرة فقط: لا أصول من اللعبة ولا ملفات محمية.
+
 GTTDroid is a modding toolkit for the Android releases of *Grand Theft Auto: San Andreas*
 (and, later, other titles). It is split into small, independently useful pieces so the
 heavy lifting can be shared by an Android UI, a desktop UI and command-line users.
@@ -140,12 +151,70 @@ size, the estimate is marked approximate (`oswEstimate` reports
 Android 11+ hides `Android/data`, so the app asks once for the game's `files`
 folder through the system picker; nothing needs root, Shizuku or AML.
 
+## Two ways to get your music into the game
+
+| | **Radio Studio** (vanilla `.osw`) | **Custom Radio** (AML plugin) |
+|---|---|---|
+| Needs root | no | no |
+| Needs AndroidModLoader | **no** | yes |
+| Works on a stock APK | **yes** | only with the AML build |
+| What it does | rebuilds a shipping station so its music slots are yours, keeping DJ speech and jingles | adds an extra station driven by `gtt_radio.ini` |
+| Where the audio lives | inside the game's own `.osw` + `.osw.idx` | a folder the game can read (e.g. `/sdcard/Music/...`) |
+| Storage cost | one copy of the selected tracks | one copy in that folder |
+| Reversible | yes — *Restore original radio* | yes — delete `gtt_radio.ini` |
+| Status | **works now** | needs the AML runtime installed |
+
+Start with Radio Studio: it is the path that works on an untouched Play Store
+install.
+
+## Roadmap
+
+| Milestone | Scope | Status |
+|---|---|---|
+| **M1** | `gtt-core`: surgical STORE-ZIP/OBB patcher, `.osw`/`.osw.idx` reader + writer, CLI, tests | done |
+| **M2** | `gtt-radio-plugin`: AML C++ custom radio station (`gtt_radio.ini`) | done |
+| **M3** | `app-android`: Kotlin + Compose UI, JNI bridge, no-root station install | done |
+| **M4** | Local AML + CLEO patcher, bundled-APK splitter | planned |
+| **M5** | Mod manager with `IMG` archive and `texdb` texture handling | planned |
+| **GTTDesk** | Desktop UI on top of `gtt-core` (same C ABI, no Android) | planned |
+
 ## Game assets
 
 **This repository contains no game assets and never will.** You need your own
 legally obtained copy of the game to use the tools on its data files. The
 repository only contains source code, documentation and synthetic test data
 generated at build time.
+
+## Build and test in one screen
+
+```sh
+# gtt-core: library, CLI, tests
+cmake -S gtt-core -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j && ctest --test-dir build --output-on-failure
+
+# gtt-core with AddressSanitizer + UndefinedBehaviorSanitizer
+cmake -S gtt-core -B build-asan -DCMAKE_BUILD_TYPE=Debug \
+      -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+      -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
+cmake --build build-asan -j && ctest --test-dir build-asan --output-on-failure
+
+# gtt-radio-plugin: host tests + the AML .so
+cmake -S gtt-radio-plugin -B build-plugin -DCMAKE_BUILD_TYPE=Release
+cmake --build build-plugin -j && ctest --test-dir build-plugin --output-on-failure
+
+# app-android: unit tests + debug APK
+cd app-android && ./gradlew testDebugUnitTest assembleDebug
+```
+
+Contributor details (toolchain, translations, regenerating the wordmark) are in
+[`CONTRIBUTING.md`](CONTRIBUTING.md); the rules an agent or a human must not break
+are in [`AGENTS.md`](AGENTS.md).
+
+## Support
+
+GTTDroid is free software under the GPL and always will be. If it saved you a
+reinstall, you can [buy me a coffee](https://www.buymeacoffee.com/gttdroid) —
+never required, always appreciated.
 
 ## Documentation
 

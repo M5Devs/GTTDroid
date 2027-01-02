@@ -18,8 +18,8 @@ import com.m5dev.gttdroid.data.PathCheck
 import com.m5dev.gttdroid.data.PathReport
 import com.m5dev.gttdroid.data.Prefs
 import com.m5dev.gttdroid.data.RadioInstaller
-import com.m5dev.gttdroid.data.Scratch
 import com.m5dev.gttdroid.data.SafFiles
+import com.m5dev.gttdroid.data.Scratch
 import com.m5dev.gttdroid.data.ShizukuSupport
 import com.m5dev.gttdroid.data.Storage
 import com.m5dev.gttdroid.data.StorageAccess
@@ -50,8 +50,8 @@ import com.m5dev.gttdroid.native.runGtt
 import com.m5dev.gttdroid.native.withNativeOp
 import java.io.File
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -375,6 +375,58 @@ class RadioStudioViewModel(application: Application) : AndroidViewModel(applicat
             scanInternal(destination.absolutePath)
             if (copy.error != null) {
                 _ui.update { it.copy(message = copy.error) }
+            }
+        }
+    }
+
+    /**
+     * "Pick MP3 files": the user chose individual documents instead of a
+     * folder. They are copied into the same staging folder a SAF tree uses, so
+     * the rest of the pipeline (checkboxes, conversion, install) is unchanged.
+     */
+    fun importFiles(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        job = viewModelScope.launch {
+            _ui.update {
+                it.copy(busy = true, error = null, message = null, pickerFallback = false)
+            }
+            val destination = File(
+                getApplication<Application>().cacheDir,
+                "studio/${System.currentTimeMillis()}/picks",
+            )
+            val context = getApplication<Application>()
+            val copied = withContext(Dispatchers.IO) {
+                destination.mkdirs()
+                uris.mapNotNull { uri ->
+                    val name = SafFiles.displayName(context, uri)
+                        ?.substringAfterLast('/')
+                        ?.takeIf { it.isNotBlank() }
+                        ?: "track-${System.currentTimeMillis()}.mp3"
+                    val file = File(destination, name)
+                    if (SafFiles.copyUriToFile(context, uri, file) > 0L) file else null
+                }
+            }
+            if (copied.isEmpty()) {
+                _ui.update {
+                    it.copy(
+                        busy = false,
+                        pickerFallback = true,
+                        error = context.getString(R.string.studio_pick_none),
+                    )
+                }
+                return@launch
+            }
+            scanInternal(destination.absolutePath)
+            if (copied.size < uris.size) {
+                _ui.update {
+                    it.copy(
+                        message = context.getString(
+                            R.string.studio_pick_skipped,
+                            uris.size - copied.size,
+                            uris.size,
+                        ),
+                    )
+                }
             }
         }
     }

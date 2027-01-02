@@ -8,9 +8,9 @@
     <string name="app_name">GTTDroid</string>
 
     <string name="nav_home">الرئيسية</string>
-    <string name="nav_studio">استوديو الراديو</string>
+    <string name="nav_studio">الاستوديو</string>
     <string name="nav_custom">راديو مخصص</string>
-    <string name="nav_obb">معدّل OBB</string>
+    <string name="nav_obb">معدّل \u2066OBB\u2069</string>
     <string name="nav_about">حول</string>
 
     <string name="home_subtitle">صندوق أدوات Grand Theft لأندرويد</string>
@@ -48,30 +48,19 @@
 
     <string name="studio_title">استوديو الراديو</string>
     <string name="studio_subtitle">حوّل مجلد ملفات MP3/WAV إلى أرشيف راديو (⁦.osw + .osw.idx⁩).</string>
-    <string name="studio_source">مجلد المصدر</string>
     <string name="studio_path_label">مسار المجلد</string>
     <string name="studio_pick_folder">اختر مجلدًا (SAF)</string>
     <string name="studio_scan">فحص</string>
     <string name="studio_need_track">اختر مقطعاً واحداً على الأقل للتثبيت</string>
     <string name="studio_import_hint">تُنسخ مجلدات SAF إلى نسخة عمل مؤقتة؛ المسار المباشر يُفحص في مكانه.</string>
-    <string name="studio_track_count">%1$d مقطوعات</string>
     <string name="studio_no_tracks">لا توجد ملفات \u2066.mp3/.wav/.ogg\u2069 في هذا المجلد.</string>
     <string name="studio_warnings">تحذيرات</string>
-    <string name="studio_output">الناتج</string>
-    <string name="studio_pack">تجميع \u2066.osw\u2069 + \u2066.osw.idx\u2069</string>
     <string name="studio_osw">ملف \u2066.osw\u2069</string>
     <string name="studio_idx">ملف \u2066.idx\u2069</string>
     <string name="studio_export">تصدير إلى مجلد</string>
-    <string name="studio_restore">استعادة النسخة الاحتياطية</string>
-    <string name="studio_backup_hint">يُحفظ الأرشيف السابق بامتداد \u2066.bak\u2069 قبل الاستبدال.</string>
     <string name="common_cancel">إلغاء</string>
     <string name="common_working">جارٍ العمل…</string>
 
-    <string name="issue_not_audio">ليس صوتًا</string>
-    <string name="issue_stereo">ستيريو</string>
-    <string name="issue_no_frame">لا إطار MP3</string>
-    <string name="issue_vbr">VBR</string>
-    <string name="issue_wav_name">WAV ليس sound_*</string>
 
     <string name="custom_title">راديو مخصص</string>
     <string name="custom_subtitle">اسم المحطة والمجلد والأيقونة ومستوى الصوت لإضافة AML.</string>
@@ -129,8 +118,6 @@
     <string name="about_aml">AndroidModLoader</string>
     <string name="studio_changes">%1$d جديد، %2$d محذوف، %3$d معدّل</string>
     <string name="studio_changes_baseline">أول مزامنة: %1$d مقطوعات جاهزة للتجميع</string>
-    <string name="studio_update_radio">فحص وتحديث الراديو</string>
-    <string name="studio_up_to_date">الراديو محدّث</string>
     <string name="custom_playback_mode">نمط التشغيل</string>
     <string name="custom_mode_random">عشوائي</string>
     <string name="custom_mode_sequential">تسلسلي</string>
@@ -143,8 +130,7 @@
     <string name="picker_fallback_notice">لم يسلّم منتقي النظام هذا المجلد. اكتب المسار أعلاه أو اختر أحد المجلدات المباشرة.</string>
     <string name="error_last_crash">تعطّل التشغيل السابق</string>
     <string name="error_last_crash_body">توقف التشغيل الأخير بشكل غير متوقع. يمكن نسخ التقرير أدناه.</string>
-    <string name="error_unexpected">خطأ غير متوقع</string>
-    <string name="studio_tagline">يعمل فورًا — بدون روت أو AML</string>
+    <string name="studio_tagline">بدون روت أو AML — جاهز الآن</string>
     <string name="custom_tagline">يتطلب إضافة AML</string>
     <string name="custom_aml_missing_title">لم يُعثر على AML</string>
     <string name="custom_aml_missing_body">هذه الشاشة تكتب إعدادات إضافة AML، لذلك لا تعمل إلا بعد تثبيت AndroidModLoader.</string>
@@ -273,4 +259,18 @@
     <string name="err_permission">يحتاج أندرويد %1$d إلى إذن التخزين قبل أن يكتب GTTDroid في مجلد اللعبة. اضغط منح الوصول إلى التخزين. لم يتغيّر أي شيء.</string>
     <string name="err_blocked">منع أندرويد %1$d (أو نظام هذا الهاتف) الكتابة في Android/data. استخدم Shizuku أو اختر مجلد اللعبة أدناه ثم اضغط تطبيق. لم يتغيّر أي شيء.</string>
     <string name="err_shizuku">لم يتمكن Shizuku من وضع الملف. تأكد من تشغيله ومنحه الإذن، أو استخدم منتقي المجلد. لم يتغيّر أي شيء.</string>
+    <string name="home_hero_title">شغّل أغانيك في راديو GTA: SA</string>
+    <string name="home_hero_body">حوّل ملفات MP3 إلى محطة حقيقية داخل اللعبة — بدون روت وبدون إضافات، بثلاث نقرات.</string>
+    <string name="home_hero_action">افتح استوديو الراديو</string>
+    <string name="home_aml_ready">AML جاهز</string>
+    <string name="home_aml_missing">AML غير مثبت</string>
+    <string name="home_storage_pill">%1$s حرة</string>
+    <string name="studio_pick_files">اختر ملفات MP3</string>
+    <string name="studio_empty_title">لم تختر أي موسيقى بعد</string>
+    <string name="studio_empty_body">اختر ملفات MP3 أو WAV، أو حدّد مجلدًا يحتوي عليها.</string>
+    <string name="studio_pick_none">لم يتمكن التطبيق من قراءة أي ملف من الملفات المختارة.</string>
+    <string name="studio_pick_skipped">تم تخطي %1$d من %2$d ملفًا مختارًا.</string>
+    <string name="obb_empty_title">لا يوجد أرشيف مفتوح</string>
+    <string name="obb_empty_body">اختر main.*.obb لسرد مدخلاته أو استبدالها أو ضغطها في مكانها.</string>
+    <string name="about_hero_body">صندوق أدوات لتعديل GTA: San Andreas على أندرويد. برنامج حر، بلا أصول من اللعبة، ولا يحتاج روتًا لاستوديو الراديو.</string>
 </resources>

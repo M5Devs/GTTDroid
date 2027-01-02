@@ -48,30 +48,19 @@
 
     <string name="studio_title">Radio Studio</string>
     <string name="studio_subtitle">Turn a folder of MP3/WAV files into a GTA radio archive (⁦.osw + .osw.idx⁩).</string>
-    <string name="studio_source">Source folder</string>
     <string name="studio_path_label">Folder path</string>
     <string name="studio_pick_folder">Pick folder (SAF)</string>
     <string name="studio_scan">Scan</string>
     <string name="studio_need_track">Select at least one track to install</string>
     <string name="studio_import_hint">SAF folders are copied to a temporary working copy; a direct path scans in place.</string>
-    <string name="studio_track_count">%1$d tracks</string>
     <string name="studio_no_tracks">No .mp3/.wav/.ogg files found in this folder.</string>
     <string name="studio_warnings">Warnings</string>
-    <string name="studio_output">Output</string>
-    <string name="studio_pack">Pack .osw + .osw.idx</string>
     <string name="studio_osw">.osw file</string>
     <string name="studio_idx">.idx file</string>
     <string name="studio_export">Export to folder</string>
-    <string name="studio_restore">Restore backup</string>
-    <string name="studio_backup_hint">The previous archive is kept as .bak before overwriting.</string>
     <string name="common_cancel">Cancel</string>
     <string name="common_working">Working…</string>
 
-    <string name="issue_not_audio">not audio</string>
-    <string name="issue_stereo">stereo</string>
-    <string name="issue_no_frame">no MP3 frame</string>
-    <string name="issue_vbr">VBR</string>
-    <string name="issue_wav_name">WAV not sound_*</string>
 
     <string name="custom_title">Custom Radio</string>
     <string name="custom_subtitle">Station name, folder, icon and volume for the AML plugin.</string>
@@ -129,8 +118,6 @@
     <string name="about_aml">AndroidModLoader</string>
     <string name="studio_changes">%1$d new, %2$d removed, %3$d modified</string>
     <string name="studio_changes_baseline">First sync: %1$d tracks ready to pack</string>
-    <string name="studio_update_radio">Scan &amp; Update Radio</string>
-    <string name="studio_up_to_date">Radio is up to date</string>
     <string name="custom_playback_mode">Playback mode</string>
     <string name="custom_mode_random">Random</string>
     <string name="custom_mode_sequential">Sequential</string>
@@ -143,8 +130,7 @@
     <string name="picker_fallback_notice">The system picker could not hand over this folder. Type the path above or pick one of the direct folders.</string>
     <string name="error_last_crash">Previous session crashed</string>
     <string name="error_last_crash_body">The last run stopped unexpectedly. The report below can be copied.</string>
-    <string name="error_unexpected">Unexpected error</string>
-    <string name="studio_tagline">Works right away — no root or AML needed</string>
+    <string name="studio_tagline">No root · No AML — ready now</string>
     <string name="custom_tagline">Requires the AML plugin</string>
     <string name="custom_aml_missing_title">AML not detected</string>
     <string name="custom_aml_missing_body">This screen writes an AML mod configuration, so it can only apply once AndroidModLoader is installed.</string>
@@ -265,4 +251,18 @@
     <string name="err_permission">Android %1$d needs the storage permission before GTTDroid can write into the game folder. Tap Grant storage access. Nothing was changed.</string>
     <string name="err_blocked">Android %1$d (or this phone\'s ROM) blocked writing into Android/data. Use Shizuku or pick the game folder below, then tap Apply again. Nothing was changed.</string>
     <string name="err_shizuku">Shizuku could not place the file. Check that Shizuku is running and authorized, or use the folder picker. Nothing was changed.</string>
+    <string name="home_hero_title">Play your music in GTA: SA</string>
+    <string name="home_hero_body">Turn your MP3s into a real in-game station — no root, no mods, installed in three taps.</string>
+    <string name="home_hero_action">Open Radio Studio</string>
+    <string name="home_aml_ready">AML ready</string>
+    <string name="home_aml_missing">AML not installed</string>
+    <string name="home_storage_pill">%1$s free</string>
+    <string name="studio_pick_files">Pick MP3 files</string>
+    <string name="studio_empty_title">No music picked yet</string>
+    <string name="studio_empty_body">Pick your MP3 or WAV files, or point at a folder that already holds them.</string>
+    <string name="studio_pick_none">None of the picked files could be read.</string>
+    <string name="studio_pick_skipped">%1$d of %2$d picked files were skipped.</string>
+    <string name="obb_empty_title">No archive open</string>
+    <string name="obb_empty_body">Pick main.*.obb to list, replace or compact its entries in place.</string>
+    <string name="about_hero_body">A modding toolkit for GTA: San Andreas on Android. Free software, no game assets, and no root needed for the radio studio.</string>
 </resources>

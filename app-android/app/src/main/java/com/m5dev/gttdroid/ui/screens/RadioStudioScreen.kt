@@ -14,16 +14,27 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -34,17 +45,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -60,14 +71,15 @@ import com.m5dev.gttdroid.domain.AudioIssue
 import com.m5dev.gttdroid.domain.AudioMatch
 import com.m5dev.gttdroid.domain.AudioTarget
 import com.m5dev.gttdroid.domain.GTA_STATIONS
-import com.m5dev.gttdroid.domain.StationAudioProfile
 import com.m5dev.gttdroid.domain.TrackState
 import com.m5dev.gttdroid.domain.formatBytes
 import com.m5dev.gttdroid.domain.ltr
 import com.m5dev.gttdroid.domain.problem
 import com.m5dev.gttdroid.domain.stationOrDefault
+import com.m5dev.gttdroid.ui.components.AnimatedBanner
 import com.m5dev.gttdroid.ui.components.Banner
-import com.m5dev.gttdroid.vm.ApplySuccess
+import com.m5dev.gttdroid.ui.components.EmptyState
+import com.m5dev.gttdroid.ui.components.GttMark
 import com.m5dev.gttdroid.ui.components.KeyValueRow
 import com.m5dev.gttdroid.ui.components.LinkButton
 import com.m5dev.gttdroid.ui.components.LtrText
@@ -79,6 +91,7 @@ import com.m5dev.gttdroid.ui.components.SecondaryButton
 import com.m5dev.gttdroid.ui.components.SectionCard
 import com.m5dev.gttdroid.ui.components.StatusPill
 import com.m5dev.gttdroid.ui.components.StorageAccessCard
+import com.m5dev.gttdroid.vm.ApplySuccess
 import com.m5dev.gttdroid.vm.RadioStudioViewModel
 import com.m5dev.gttdroid.vm.TrackRow
 
@@ -97,7 +110,7 @@ fun RadioStudioScreen(vm: RadioStudioViewModel = viewModel()) {
         if (ui.sourcePath.isNotBlank()) path = ui.sourcePath
     }
 
-    /* A tiny tactile confirmation, nothing animated. */
+    /* A tiny tactile confirmation for a finished install or a restore. */
     LaunchedEffect(ui.success, ui.message) {
         val confirmed = ui.success != null || (ui.message != null && ui.error == null)
         if (confirmed) {
@@ -108,6 +121,9 @@ fun RadioStudioScreen(vm: RadioStudioViewModel = viewModel()) {
     val pickFolder = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree(),
     ) { uri -> uri?.let(vm::importTree) }
+    val pickFiles = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris -> if (uris.isNotEmpty()) vm.importFiles(uris) }
     val exportFolder = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree(),
     ) { uri -> uri?.let(vm::exportToTree) }
@@ -148,13 +164,19 @@ fun RadioStudioScreen(vm: RadioStudioViewModel = viewModel()) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    GttMark(height = 18)
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = stringResource(R.string.studio_title),
+                        style = MaterialTheme.typography.headlineSmall,
+                    )
+                }
+                /* The one line that separates this tab from Custom Radio. */
+                StatusPill(text = stringResource(R.string.studio_tagline), positive = true)
                 Text(
-                    text = stringResource(R.string.studio_title),
-                    style = MaterialTheme.typography.headlineSmall,
-                )
-                Text(
-                    text = stringResource(R.string.studio_tagline),
+                    text = stringResource(R.string.studio_subtitle),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -163,13 +185,18 @@ fun RadioStudioScreen(vm: RadioStudioViewModel = viewModel()) {
 
         ui.success?.let { success ->
             item {
-                SuccessCard(
-                    stationName = stringResource(stationOrDefault(success.stationCode).nameRes),
-                    success = success,
-                    onOpenGame = { openGame(context) },
-                    onRestore = vm::restore,
-                    onDismiss = vm::clearSuccess,
-                )
+                AnimatedVisibility(
+                    visible = true,
+                    enter = fadeIn() + expandVertically(),
+                ) {
+                    SuccessCard(
+                        stationName = stringResource(stationOrDefault(success.stationCode).nameRes),
+                        success = success,
+                        onOpenGame = { openGame(context) },
+                        onRestore = vm::restore,
+                        onDismiss = vm::clearSuccess,
+                    )
+                }
             }
         }
 
@@ -187,11 +214,18 @@ fun RadioStudioScreen(vm: RadioStudioViewModel = viewModel()) {
         }
         if (ui.needsGameAccess) {
             item {
-                Text(
-                    text = stringResource(R.string.game_access_body),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                SectionCard(title = stringResource(R.string.game_access_title)) {
+                    Text(
+                        text = stringResource(R.string.game_access_body),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    SecondaryButton(
+                        text = stringResource(R.string.game_access_button),
+                        onClick = { gameTree.launchSafe(null, vm::pickerFailed) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
         }
 
@@ -202,6 +236,12 @@ fun RadioStudioScreen(vm: RadioStudioViewModel = viewModel()) {
                     label = stringResource(R.string.studio_path_label),
                     value = path,
                     onValueChange = { path = it },
+                )
+                PrimaryButton(
+                    text = stringResource(R.string.studio_pick_files),
+                    onClick = { pickFiles.launchSafe(arrayOf("audio/*"), vm::pickerFailed) },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !ui.busy,
                 )
                 Row(
                     Modifier.fillMaxWidth(),
@@ -295,8 +335,20 @@ fun RadioStudioScreen(vm: RadioStudioViewModel = viewModel()) {
                     onToggle = { vm.toggleTrack(row.info.path) },
                 )
             }
-        } else if (!ui.busy && ui.sourcePath.isNotBlank()) {
-            item { Banner(stringResource(R.string.studio_no_tracks), warning = true) }
+        } else if (!ui.busy) {
+            item {
+                EmptyState(
+                    icon = Icons.AutoMirrored.Filled.List,
+                    title = stringResource(R.string.studio_empty_title),
+                    body = if (ui.sourcePath.isNotBlank()) {
+                        stringResource(R.string.studio_no_tracks)
+                    } else {
+                        stringResource(R.string.studio_empty_body)
+                    },
+                    action = stringResource(R.string.studio_pick_files),
+                    onAction = { pickFiles.launchSafe(arrayOf("audio/*"), vm::pickerFailed) },
+                )
+            }
         }
 
         /* Step 2: the station. */
@@ -394,7 +446,10 @@ fun RadioStudioScreen(vm: RadioStudioViewModel = viewModel()) {
 
         ui.errorKey?.let { failure ->
             item {
-                Banner(
+                AnimatedBanner(
+                    visible = true,
+                    error = false,
+                    warning = true,
                     text = when (failure) {
                         RadioInstaller.Failure.NO_ORIGINAL -> stringResource(R.string.err_no_original)
                         RadioInstaller.Failure.PERMISSION ->
@@ -405,11 +460,10 @@ fun RadioStudioScreen(vm: RadioStudioViewModel = viewModel()) {
                         RadioInstaller.Failure.WRITE_FAILED -> stringResource(R.string.err_write_failed)
                         RadioInstaller.Failure.NO_SPACE -> stringResource(
                             R.string.err_no_space,
-                            formatBytes(ui.space?.neededBytes ?: 0L),
-                            formatBytes(ui.space?.freeBytes ?: 0L),
+                            ltr(formatBytes(ui.space?.neededBytes ?: 0L)),
+                            ltr(formatBytes(ui.space?.freeBytes ?: 0L)),
                         )
                     },
-                    warning = true,
                 )
             }
         }
@@ -422,15 +476,23 @@ fun RadioStudioScreen(vm: RadioStudioViewModel = viewModel()) {
                     onClick = { open = !open },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if (open) {
+                AnimatedVisibility(
+                    visible = open,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically(),
+                ) {
                     SectionCard(title = stringResource(R.string.access_details)) {
                         SelectionContainer { LtrText(text = details, maxLines = 40) }
                     }
                 }
             }
         }
-        ui.error?.let { message ->
-            item { Banner(message, error = true) }
+        item {
+            AnimatedBanner(
+                visible = ui.error != null,
+                text = ui.error ?: "",
+                error = true,
+            )
         }
         /* Audio format: the reason a track used to play slow. */
         item {
@@ -443,8 +505,11 @@ fun RadioStudioScreen(vm: RadioStudioViewModel = viewModel()) {
             }
         }
 
-        ui.message?.let { message ->
-            if (ui.error == null) item { Banner(message) }
+        item {
+            AnimatedBanner(
+                visible = ui.message != null && ui.error == null,
+                text = ui.message ?: "",
+            )
         }
 
         /* Advanced: everything a tinkerer needs, folded away by default. */
@@ -456,9 +521,16 @@ fun RadioStudioScreen(vm: RadioStudioViewModel = viewModel()) {
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-        if (advancedOpen) {
-            item {
-                SectionCard(title = stringResource(R.string.advanced_details)) {
+        item {
+            AnimatedVisibility(
+                visible = advancedOpen,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+            ) {
+                SectionCard(
+                    title = stringResource(R.string.advanced_details),
+                    modifier = Modifier.animateContentSize(),
+                ) {
                     ui.diff?.let { diff ->
                         if (diff.changed) {
                             Text(
@@ -504,10 +576,11 @@ fun RadioStudioScreen(vm: RadioStudioViewModel = viewModel()) {
                             style = MaterialTheme.typography.titleSmall,
                         )
                         ui.warnings.take(10).forEach { warning ->
-                            Text(
+                            LtrText(
                                 text = warning,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 3,
                             )
                         }
                     }
@@ -527,6 +600,7 @@ private fun SuccessCard(
 ) {
     val installed = success.installed
     val clipboard = LocalClipboardManager.current
+    val haptics = LocalHapticFeedback.current
     var copied by rememberSaveable { mutableStateOf(false) }
     SectionCard {
         Text(
@@ -546,10 +620,22 @@ private fun SuccessCard(
             StatusPill(text = stringResource(R.string.apply_ok), positive = true)
             /* Proof, not just a badge: what landed, how big it is, and what
              * the slots play now. Copied verbatim into a bug report. */
-            ProofLine(stringResource(R.string.success_proof_slots, success.replaced, success.entries))
-            ProofLine(stringResource(R.string.success_proof_size, formatBytes(success.bytes)))
-            success.format?.let { ProofLine(stringResource(R.string.success_proof_format, it)) }
-            success.path?.let { ProofLine(stringResource(R.string.success_proof_path, it)) }
+            ProofLine(
+                stringResource(
+                    R.string.success_proof_slots,
+                    ltr(success.replaced.toString()),
+                    ltr(success.entries.toString()),
+                ),
+            )
+            ProofLine(
+                stringResource(R.string.success_proof_size, ltr(formatBytes(success.bytes))),
+            )
+            success.format?.let {
+                ProofLine(stringResource(R.string.success_proof_format, ltr(it)))
+            }
+            success.path?.let {
+                ProofLine(stringResource(R.string.success_proof_path, ltr(it)))
+            }
             if (success.verified) {
                 ProofLine(stringResource(R.string.success_proof_verified))
             }
@@ -560,6 +646,7 @@ private fun SuccessCard(
                 onClick = {
                     clipboard.setText(AnnotatedString(success.report()))
                     copied = true
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 },
             )
         } else {
@@ -590,9 +677,11 @@ private fun SuccessCard(
 /** One line of the install receipt; monospace so numbers line up. */
 @Composable
 private fun ProofLine(text: String) {
+    /* Monospace for the values, but the direction must follow the sentence:
+     * an Arabic label with an LTR-only value would put the path first. */
     Text(
         text = text,
-        style = MaterialTheme.typography.bodySmall,
+        style = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Content),
         fontFamily = FontFamily.Monospace,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -732,6 +821,7 @@ private fun TrackItem(
                 text = row.info.name,
                 style = MaterialTheme.typography.titleMedium,
                 maxLines = 1,
+                modifier = Modifier.weight(1f),
             )
         }
         Row(
