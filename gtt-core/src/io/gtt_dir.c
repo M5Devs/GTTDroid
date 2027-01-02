@@ -167,6 +167,15 @@ static gtt_status walk(const char *dir, const char *rel_prefix, int depth,
             free(full);
             continue;
         }
+        if (S_ISLNK(sb.st_mode)) {
+            /* Follow links to files (a picked folder may be a link farm, and
+             * the app stages a selection that way), never into directories:
+             * that is how a scan turns into an infinite loop. */
+            if (stat(full, &sb) != 0 || S_ISDIR(sb.st_mode)) {
+                free(full);
+                continue;
+            }
+        }
         rel = rel_prefix[0] != '\0' ? join_path(rel_prefix, ent->d_name)
                                     : join_path("", ent->d_name);
         if (rel == NULL) {

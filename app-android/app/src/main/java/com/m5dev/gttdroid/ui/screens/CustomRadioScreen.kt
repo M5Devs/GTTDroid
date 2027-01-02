@@ -31,20 +31,23 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.m5dev.gttdroid.R
 import com.m5dev.gttdroid.data.launchSafe
-import com.m5dev.gttdroid.ui.components.Banner
+import com.m5dev.gttdroid.domain.ltr
+import com.m5dev.gttdroid.ui.components.AnimatedBanner
 import com.m5dev.gttdroid.ui.components.KeyValueRow
 import com.m5dev.gttdroid.ui.components.PathField
 import com.m5dev.gttdroid.ui.components.PrimaryButton
 import com.m5dev.gttdroid.ui.components.ProgressPanel
 import com.m5dev.gttdroid.ui.components.QuickPathPicks
-import com.m5dev.gttdroid.ui.components.SectionCard
 import com.m5dev.gttdroid.ui.components.SecondaryButton
+import com.m5dev.gttdroid.ui.components.SectionCard
 import com.m5dev.gttdroid.ui.components.StatusPill
-import com.m5dev.gttdroid.domain.ltr
 import com.m5dev.gttdroid.vm.CustomRadioViewModel
 
 @Composable
-fun CustomRadioScreen(vm: CustomRadioViewModel = viewModel()) {
+fun CustomRadioScreen(
+    onUseStudio: () -> Unit = {},
+    vm: CustomRadioViewModel = viewModel(),
+) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val config = ui.config
 
@@ -64,10 +67,16 @@ fun CustomRadioScreen(vm: CustomRadioViewModel = viewModel()) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = stringResource(R.string.custom_title),
                     style = MaterialTheme.typography.headlineSmall,
+                )
+                /* The counterpart of the Studio badge: this tab needs AML. */
+                StatusPill(
+                    text = stringResource(R.string.custom_tagline),
+                    positive = ui.pluginInstalled,
+                    warning = !ui.pluginInstalled,
                 )
                 Text(
                     text = stringResource(R.string.custom_subtitle),
@@ -77,18 +86,24 @@ fun CustomRadioScreen(vm: CustomRadioViewModel = viewModel()) {
             }
         }
 
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StatusPill(
-                    text = if (ui.pluginInstalled) {
-                        stringResource(R.string.home_plugin_installed)
-                    } else {
-                        stringResource(R.string.home_plugin_missing)
-                    },
-                    positive = ui.pluginInstalled,
-                )
-                StatusPill(text = ltr("gtt_radio.ini"), positive = true)
+        if (!ui.pluginInstalled) {
+            item {
+                SectionCard(title = stringResource(R.string.custom_aml_missing_title)) {
+                    Text(
+                        text = stringResource(R.string.custom_aml_missing_body),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    PrimaryButton(
+                        text = stringResource(R.string.custom_use_studio),
+                        onClick = onUseStudio,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
+        }
+
+        item {
+            StatusPill(text = ltr("gtt_radio.ini"), positive = true)
         }
 
         item {
@@ -127,9 +142,11 @@ fun CustomRadioScreen(vm: CustomRadioViewModel = viewModel()) {
                     )
                 }
                 QuickPathPicks(onPick = vm::usePath)
-                if (ui.pickerFallback) {
-                    Banner(stringResource(R.string.picker_fallback_notice), warning = true)
-                }
+                AnimatedBanner(
+                    visible = ui.pickerFallback,
+                    text = stringResource(R.string.picker_fallback_notice),
+                    warning = true,
+                )
                 Text(
                     text = stringResource(R.string.custom_path_hint),
                     style = MaterialTheme.typography.labelSmall,
@@ -239,9 +256,14 @@ fun CustomRadioScreen(vm: CustomRadioViewModel = viewModel()) {
         if (ui.busy) {
             item { ProgressPanel(progress = null, label = stringResource(R.string.common_working)) }
         }
-        ui.error?.let { item { Banner(it, error = true) } }
-        ui.message?.let { message ->
-            if (ui.error == null) item { Banner(message) }
+        item {
+            AnimatedBanner(visible = ui.error != null, text = ui.error ?: "", error = true)
+        }
+        item {
+            AnimatedBanner(
+                visible = ui.message != null && ui.error == null,
+                text = ui.message ?: "",
+            )
         }
 
         item {

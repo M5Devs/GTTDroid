@@ -10,6 +10,8 @@ package com.m5dev.gttdroid.data
 import java.io.File
 import java.util.Locale
 
+enum class PathStatus { EMPTY, NOT_FOUND, NOT_DIRECTORY, UNREADABLE, NO_AUDIO, OK }
+
 data class PathReport(
     val path: String,
     val exists: Boolean,
@@ -17,6 +19,7 @@ data class PathReport(
     val readable: Boolean,
     val audioFiles: Int,
     val message: String,
+    val status: PathStatus = PathStatus.OK,
 )
 
 /**
@@ -29,21 +32,25 @@ object PathCheck {
     fun inspect(path: String, recursive: Boolean = true): PathReport {
         val trimmed = path.trim()
         if (trimmed.isEmpty()) {
-            return PathReport(trimmed, false, false, false, 0, "empty path")
+            return PathReport(
+                trimmed, false, false, false, 0, "empty path", PathStatus.EMPTY,
+            )
         }
         val dir = File(trimmed)
         val exists = dir.exists()
         val isDirectory = dir.isDirectory
         val readable = exists && isDirectory && dir.canRead()
         val audioFiles = if (readable) countAudio(dir, recursive) else 0
-        val message = when {
-            !exists -> "path not found"
-            !isDirectory -> "not a folder"
-            !readable -> "folder is not readable"
-            audioFiles == 0 -> "no audio files here"
-            else -> "$audioFiles audio files"
+        val (message, status) = when {
+            !exists -> "path not found" to PathStatus.NOT_FOUND
+            !isDirectory -> "not a folder" to PathStatus.NOT_DIRECTORY
+            !readable -> "folder is not readable" to PathStatus.UNREADABLE
+            audioFiles == 0 -> "no audio files here" to PathStatus.NO_AUDIO
+            else -> "$audioFiles audio files" to PathStatus.OK
         }
-        return PathReport(trimmed, exists, isDirectory, readable, audioFiles, message)
+        return PathReport(
+            trimmed, exists, isDirectory, readable, audioFiles, message, status,
+        )
     }
 
     private fun countAudio(dir: File, recursive: Boolean): Int {

@@ -10,6 +10,7 @@ package com.m5dev.gttdroid
 import android.app.Application
 import android.os.Build
 import com.m5dev.gttdroid.data.ErrorCenter
+import com.m5dev.gttdroid.data.Scratch
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -24,6 +25,22 @@ class GttApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         installCrashHandler()
+        sweepScratch()
+    }
+
+    /**
+     * Whatever a killed process left behind - a half-written `apply-*`, an
+     * imported tree, a `.osw.tmp` - is deleted here, off the main thread so
+     * the first frame is not delayed by a directory walk.
+     */
+    private fun sweepScratch() {
+        Thread {
+            runCatching { Scratch.sweep(this@GttApplication) }
+        }.apply {
+            name = "gtt-scratch-sweep"
+            isDaemon = true
+            start()
+        }
     }
 
     private fun installCrashHandler() {

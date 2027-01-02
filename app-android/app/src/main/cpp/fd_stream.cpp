@@ -73,6 +73,18 @@ gtt_status FdRead(void *ctx, void *buf, size_t len, size_t *out) {
   return GTT_OK;
 }
 
+namespace {
+
+/* ENOSPC gets its own status so the UI can say "need X, have Y". */
+gtt_status ErrnoStatus() {
+  if (errno == ENOSPC || errno == EDQUOT) {
+    return GTT_ERR_NO_SPACE;
+  }
+  return GTT_ERR_IO;
+}
+
+}  // namespace
+
 gtt_status FdWrite(void *ctx, const void *buf, size_t len, size_t *out) {
   FdState *state = StateOf(ctx);
   *out = 0;
@@ -87,7 +99,7 @@ gtt_status FdWrite(void *ctx, const void *buf, size_t len, size_t *out) {
   }
   ssize_t put = pwrite(state->fd, buf, len, static_cast<off_t>(state->pos));
   if (put < 0) {
-    return errno == EINTR ? GTT_OK : GTT_ERR_IO;
+    return errno == EINTR ? GTT_OK : ErrnoStatus();
   }
   state->pos += put;
   if (state->pos > state->size) {
@@ -136,7 +148,7 @@ gtt_status FdSetSize(void *ctx, std::int64_t size) {
     return GTT_ERR_UNSUPPORTED;
   }
   if (ftruncate(state->fd, static_cast<off_t>(size)) != 0) {
-    return GTT_ERR_IO;
+    return ErrnoStatus();
   }
   state->size = size;
   if (state->pos > size) {

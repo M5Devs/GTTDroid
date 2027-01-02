@@ -15,6 +15,9 @@ import com.m5dev.gttdroid.domain.RadioDiff
 import com.m5dev.gttdroid.domain.RadioConfig
 import com.m5dev.gttdroid.domain.ScanReport
 import com.m5dev.gttdroid.domain.ZipEntryInfo
+import com.m5dev.gttdroid.domain.TrackState
+import com.m5dev.gttdroid.domain.problem
+import com.m5dev.gttdroid.domain.trackState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -56,23 +59,62 @@ class ModelsTest {
 
     @Test
     fun audioProbeFlagsGameProblems() {
-        val monoMp3 = AudioProbe.parse("1|1|44100|128|0|0")
+        val monoMp3 = AudioProbe.parse("1|1|44100|128|0|0|1")
         assertEquals(1, monoMp3?.kind)
         assertTrue(monoMp3!!.isMono)
+        assertTrue(monoMp3.hasFrame)
         assertTrue(monoMp3.issues("track_01.mp3").isEmpty())
 
-        val stereoWithTag = AudioProbe.parse("1|2|48000|192|1|1")!!
+        /* Tagged files are cleaned while packing, so they are not a problem. */
+        val stereoWithTag = AudioProbe.parse("1|2|48000|192|1|1|1")!!
         val issues = stereoWithTag.issues("song.mp3")
         assertTrue(issues.contains(AudioIssue.STEREO))
-        assertTrue(issues.contains(AudioIssue.ID3_TAG))
         assertTrue(issues.contains(AudioIssue.VBR))
+        assertFalse(issues.contains(AudioIssue.NO_FRAME))
 
-        val wav = AudioProbe.parse("2|1|22050|0|0|0")!!
+        /* Nothing but a tag: no frame to play, and that is a real problem. */
+        val tagOnly = AudioProbe.parse("1|0|0|0|1|0|0")!!
+        assertTrue(tagOnly.issues("broken.mp3").contains(AudioIssue.NO_FRAME))
+
+        val wav = AudioProbe.parse("2|1|22050|0|0|0|0")!!
         assertTrue(wav.issues("track_01.wav").contains(AudioIssue.WAV_NOT_SFX))
         assertFalse(wav.issues("sound_01.wav").contains(AudioIssue.WAV_NOT_SFX))
 
-        assertEquals(AudioIssue.NOT_AUDIO, AudioProbe.parse("0|0|0|0|0|0")!!.issues("x.mp3").first())
+        assertEquals(
+            AudioIssue.NOT_AUDIO,
+            AudioProbe.parse("0|0|0|0|0|0|0")!!.issues("x.mp3").first(),
+        )
         assertNull(AudioProbe.parse("1|1"))
+    }
+
+    @Test
+    fun audioProbeReadsTheExtraFields() {
+        /* A downloader MP3 with 300 KB of cover art: the tag is skipped, the
+         * frames are real, so the track is installable and only cleaned. */
+        val cover = AudioProbe.parse("1|1|44100|128|1|0|1|300010|1|MP3")!!
+        assertEquals(300_010L, cover.id3Bytes)
+        assertEquals(1, cover.id3Tags)
+        assertEquals("MP3", cover.kindName)
+        assertTrue(cover.hasFrame)
+        assertEquals(TrackState.AUTO_CLEANED, trackState(cover))
+        assertNull(cover.problem("wegz.mp3"))
+
+        /* An M4A renamed to .mp3: named, not silently installed. */
+        val m4a = AudioProbe.parse("3|2|44100|0|0|0|0|0|0|M4A/MP4")!!
+        assertEquals(TrackState.UNREADABLE, trackState(m4a))
+        assertEquals(AudioIssue.NOT_AUDIO, m4a.problem("wegz.mp3"))
+        assertEquals("M4A/MP4", m4a.kindName)
+
+        /* Tags and nothing else: a different failure, a different message. */
+        val tagOnly = AudioProbe.parse("1|0|0|0|1|0|0|4096|1|MP3")!!
+        assertEquals(AudioIssue.NO_FRAME, tagOnly.problem("broken.mp3"))
+
+        /* Stereo is fixed by the down-mix, so it never turns a chip red. */
+        val stereo = AudioProbe.parse("1|2|48000|192|0|0|1|0|0|MP3")!!
+        assertEquals(AudioIssue.STEREO, stereo.problem("track_01.mp3"))
+        assertEquals(TrackState.READY, trackState(stereo))
+
+        assertEquals(AudioIssue.NOT_AUDIO, (null as AudioProbe?).problem("x.mp3"))
     }
 
     @Test

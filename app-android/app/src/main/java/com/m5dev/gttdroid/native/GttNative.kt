@@ -37,6 +37,19 @@ object GttNative {
 
     external fun zipList(fd: Int, op: Long): Array<Array<String>>
 
+    /**
+     * Finds a station inside an OBB without assuming one exact path.
+     * Returns `found=0|1`, `entries=`, and either `name=`, `offset=`, `size=`,
+     * `method=` or up to ten `sample=<path>` lines for diagnostics.
+     * [extension] is "osw" or "osw.idx".
+     */
+    external fun zipFindStation(
+        fd: Int,
+        code: String,
+        extension: String,
+        op: Long,
+    ): Array<String>
+
     external fun zipReplace(
         fd: Int,
         entry: String,
@@ -76,6 +89,95 @@ object GttNative {
         listener: ProgressListener?,
     ): Array<String>
 
+    /**
+     * Rebuilds a station archive: entries >= [minSize] are replaced
+     * round-robin by the tracks in [tracksDir], smaller ones are kept.
+     * Pass [idxFd] = -1 for a vanilla OBB archive without an .idx.
+     *
+     * [targetRate]/[targetChannels] = 0 follow the station's own slots: every
+     * track whose format differs is decoded, resampled and re-encoded at the
+     * rate the slot plays at, so it is not slowed down or pitched. Non-zero
+     * forces a format.
+     * Returns lines: replaced=, entries=, bytes=, warning=...
+     */
+    external fun oswRebuild(
+        fd: Int,
+        idxFd: Int,
+        tracksDir: String,
+        oswFd: Int,
+        outIdxFd: Int,
+        minSize: Long,
+        stripId3: Boolean,
+        targetRate: Int,
+        targetChannels: Int,
+        op: Long,
+        listener: ProgressListener?,
+    ): Array<String>
+
+    /**
+     * Rebuilds a station that lives inside an OBB entry, reading it through a
+     * byte-range window: the .osw is never extracted to a temporary file.
+     * Returns the same lines as [oswRebuild].
+     */
+    external fun oswRebuildFromObb(
+        obbFd: Int,
+        entryName: String,
+        tracksDir: String,
+        oswFd: Int,
+        outIdxFd: Int,
+        minSize: Long,
+        stripId3: Boolean,
+        targetRate: Int,
+        targetChannels: Int,
+        op: Long,
+        listener: ProgressListener?,
+    ): Array<String>
+
+    /**
+     * The audio format a station's music slots play at, read from the head of
+     * each slot: `found=|rate=|channels=|bitrate=|slots=|parsed=|agree=|name=`.
+     */
+    external fun oswProfile(
+        fd: Int,
+        idxFd: Int,
+        minSize: Long,
+        op: Long,
+    ): String
+
+    /** [oswProfile] for a station stored inside an OBB entry. */
+    external fun oswProfileFromObb(
+        obbFd: Int,
+        entryName: String,
+        minSize: Long,
+        op: Long,
+    ): String
+
+    /**
+     * Size of the archive an install would write, as
+     * `osw=|idx=|replaced=|entries=|fits=|rate=|channels=|converted=|approximate=|profile=`.
+     * Byte exact unless tracks are converted, where `approximate=1` says so.
+     */
+    external fun oswEstimate(
+        fd: Int,
+        idxFd: Int,
+        tracksDir: String,
+        minSize: Long,
+        targetRate: Int,
+        targetChannels: Int,
+        op: Long,
+    ): String
+
+    /** [oswEstimate] for a station stored inside an OBB entry. */
+    external fun oswEstimateFromObb(
+        obbFd: Int,
+        entryName: String,
+        tracksDir: String,
+        minSize: Long,
+        targetRate: Int,
+        targetChannels: Int,
+        op: Long,
+    ): String
+
     /** Returns [unpackedCount, totalBytes]. */
     external fun oswUnpack(
         fd: Int,
@@ -86,7 +188,7 @@ object GttNative {
         listener: ProgressListener?,
     ): LongArray
 
-    /** Returns "kind|channels|sampleRate|bitrate|hasId3|isVbr". */
+    /** Returns "kind|channels|sampleRate|bitrate|hasId3|isVbr|hasFrame". */
     external fun audioProbe(fd: Int, name: String): String
 
     external fun radioWriteConfig(

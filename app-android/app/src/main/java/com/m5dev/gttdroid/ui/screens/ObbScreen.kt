@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,15 +33,17 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.m5dev.gttdroid.R
 import com.m5dev.gttdroid.data.launchSafe
-import com.m5dev.gttdroid.ui.components.LtrText
-import com.m5dev.gttdroid.domain.ltr
 import com.m5dev.gttdroid.domain.formatBytes
+import com.m5dev.gttdroid.domain.ltr
+import com.m5dev.gttdroid.ui.components.AnimatedBanner
 import com.m5dev.gttdroid.ui.components.Banner
+import com.m5dev.gttdroid.ui.components.EmptyState
 import com.m5dev.gttdroid.ui.components.KeyValueRow
+import com.m5dev.gttdroid.ui.components.LtrText
 import com.m5dev.gttdroid.ui.components.PrimaryButton
 import com.m5dev.gttdroid.ui.components.ProgressPanel
-import com.m5dev.gttdroid.ui.components.SectionCard
 import com.m5dev.gttdroid.ui.components.SecondaryButton
+import com.m5dev.gttdroid.ui.components.SectionCard
 import com.m5dev.gttdroid.ui.components.StatusPill
 import com.m5dev.gttdroid.vm.ObbViewModel
 
@@ -110,7 +114,20 @@ fun ObbScreen(vm: ObbViewModel = viewModel()) {
                 )
             }
         }
-        ui.error?.let { item { Banner(it, error = true) } }
+        if (ui.entries.isEmpty() && !ui.busy) {
+            item {
+                EmptyState(
+                    icon = Icons.Default.Build,
+                    title = stringResource(R.string.obb_empty_title),
+                    body = stringResource(R.string.obb_empty_body),
+                    action = stringResource(R.string.obb_pick),
+                    onAction = { openArchive.launchSafe(arrayOf("*/*"), vm::pickerFailed) },
+                )
+            }
+        }
+        item {
+            AnimatedBanner(visible = ui.error != null, text = ui.error ?: "", error = true)
+        }
 
         if (ui.entries.isNotEmpty()) {
             item {

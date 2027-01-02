@@ -34,12 +34,22 @@ object ShizukuSupport {
     const val PACKAGE = "moe.shizuku.privileged.api"
     const val RELEASES_URL = "https://github.com/RikkaApps/Shizuku/releases/latest"
 
-    /** Android 11+ only; Android 10 and below use direct file access. */
+    /** Android 11+ cannot write Android/data at all, so Shizuku is required. */
     fun needed(sdkInt: Int): Boolean = sdkInt >= 30
 
+    /**
+     * Shizuku also runs on Android 10, where it is only a fallback for ROMs
+     * (ColorOS among them) that block Android/data despite the permission.
+     */
+    fun supported(sdkInt: Int): Boolean = sdkInt >= 29
+
     fun state(context: Context): ShizukuState {
-        if (!needed(Build.VERSION.SDK_INT)) return ShizukuState.NOT_NEEDED
-        if (!isInstalled(context)) return ShizukuState.NOT_INSTALLED
+        val sdk = Build.VERSION.SDK_INT
+        if (!supported(sdk)) return ShizukuState.NOT_NEEDED
+        if (!isInstalled(context)) {
+            /* Only advertise the install on Android 11+, where nothing else works. */
+            return if (needed(sdk)) ShizukuState.NOT_INSTALLED else ShizukuState.NOT_NEEDED
+        }
         val running = try {
             Shizuku.pingBinder()
         } catch (error: Throwable) {
@@ -112,6 +122,52 @@ object ShizukuSupport {
             -1
         }
     }
+
+    /* Single-quoted so paths with spaces survive `sh -c`. */
+    private fun quote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
+
+    /** Like [runShell] but every argument is quoted for the shell. */
+    fun runShellQuoted(vararg args: String): Int =
+        runShell(args.joinToString(" ") { quote(it) })
+
+    private var shellReadyCache: Boolean? = null
+
+    /**
+     * True when the shell bridge really answers. Shizuku can report READY while
+     * the client API exposes no process method; callers must not promise a
+     * Shizuku write before this returns true.
+     */
+    fun shellReady(): Boolean {
+        if (shellReadyCache == true) return true
+        val ok = runShell("true") == 0
+        if (ok) shellReadyCache = true
+        return ok
+    }
+
+    fun canWriteDir(dir: String): Boolean =
+        shellReady() && runShellQuoted("test", "-w", dir) == 0
+
+    /**
+     * Copies [source] to [destination] through the shell and checks the result.
+     * Returns null on success, or a sentence describing the first failure.
+     */
+    fun copyFileVerified(source: String, destination: String): String? {
+        if (!shellReady()) return "Shizuku shell is not available"
+        val dir = File(destination).parent ?: return "no parent folder for $destination"
+        if (runShellQuoted("mkdir", "-p", dir) != 0) return "mkdir -p failed for $dir"
+        if (runShellQuoted("cp", "-f", source, destination) != 0) {
+            return "cp failed: $source -> $destination"
+        }
+        runShellQuoted("chmod", "644", destination)
+        return if (runShellQuoted("test", "-f", destination) == 0) {
+            null
+        } else {
+            "copy reported success but $destination is missing"
+        }
+    }
+
+    fun removeFile(path: String): Boolean =
+        shellReady() && runShellQuoted("rm", "-f", path) == 0
 
     /** Recursively copies a directory through Shizuku. */
     fun copyDir(source: String, destination: String): Boolean {

@@ -7,13 +7,19 @@
 
 package com.m5dev.gttdroid.ui.screens
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
@@ -30,23 +36,30 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.m5dev.gttdroid.R
+import com.m5dev.gttdroid.data.AccessAction
 import com.m5dev.gttdroid.data.GamePaths
 import com.m5dev.gttdroid.data.ShizukuState
+import com.m5dev.gttdroid.data.launchSafe
 import com.m5dev.gttdroid.domain.formatBytes
 import com.m5dev.gttdroid.domain.isLowStorage
+import com.m5dev.gttdroid.domain.ltr
+import com.m5dev.gttdroid.ui.components.AnimatedBanner
 import com.m5dev.gttdroid.ui.components.Banner
+import com.m5dev.gttdroid.ui.components.GttMark
+import com.m5dev.gttdroid.ui.components.HeroCard
 import com.m5dev.gttdroid.ui.components.KeyValueRow
 import com.m5dev.gttdroid.ui.components.LinkButton
-import com.m5dev.gttdroid.ui.components.PrimaryButton
-import com.m5dev.gttdroid.ui.components.SectionCard
 import com.m5dev.gttdroid.ui.components.SecondaryButton
+import com.m5dev.gttdroid.ui.components.SectionCard
 import com.m5dev.gttdroid.ui.components.StatusPill
-import com.m5dev.gttdroid.domain.ltr
+import com.m5dev.gttdroid.ui.components.StorageAccessCard
 import com.m5dev.gttdroid.vm.HomeViewModel
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
     onOpenStudio: () -> Unit,
@@ -56,6 +69,32 @@ fun HomeScreen(
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val game = ui.game
+    val requestStorage = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { vm.markPermissionAsked(); vm.refresh() }
+    val gameTree = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { vm.refresh() }
+
+    LifecycleResumeEffect(Unit) {
+        vm.refresh()
+        onPauseOrDispose { }
+    }
+
+    val grant: (AccessAction) -> Unit = { action ->
+        when (action) {
+            AccessAction.RUNTIME_PERMISSION -> {
+                vm.markPermissionAsked()
+                requestStorage.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            }
+            AccessAction.APP_SETTINGS -> vm.openAppSettings()
+            AccessAction.SHIZUKU_INSTALL -> vm.openShizukuInstall()
+            AccessAction.SHIZUKU_START -> vm.openShizukuApp()
+            AccessAction.SHIZUKU_PERMISSION -> vm.requestShizukuPermission()
+            AccessAction.SAF_TREE -> gameTree.launchSafe<android.net.Uri?>(null) { _ -> }
+            AccessAction.NONE -> Unit
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -63,25 +102,73 @@ fun HomeScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Column {
-                Text(
-                    text = stringResource(R.string.app_name),
-                    style = MaterialTheme.typography.headlineLarge,
-                )
-                Text(
-                    text = stringResource(R.string.home_subtitle),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(
-                    Modifier.padding(top = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    GttMark(height = 26)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.app_name),
+                            style = MaterialTheme.typography.headlineSmall,
+                        )
+                        Text(
+                            text = stringResource(R.string.home_subtitle),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     StatusPill(ui.version.ifBlank { "gtt-core" }, positive = true)
+                    StatusPill(
+                        text = if (game?.dataDir != null) {
+                            stringResource(R.string.home_game_found)
+                        } else {
+                            stringResource(R.string.home_game_missing)
+                        },
+                        positive = game?.dataDir != null,
+                    )
+                    /* AML only matters once the game is there. */
+                    if (game != null) {
+                        StatusPill(
+                            text = if (game.pluginInstalled) {
+                                stringResource(R.string.home_aml_ready)
+                            } else {
+                                stringResource(R.string.home_aml_missing)
+                            },
+                            positive = game.pluginInstalled,
+                            warning = !game.pluginInstalled,
+                        )
+                    }
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    StatusPill(
+                        text = stringResource(
+                            R.string.home_storage_pill,
+                            ltr(formatBytes(ui.freeBytes)),
+                        ),
+                        positive = !isLowStorage(ui.freeBytes),
+                        warning = isLowStorage(ui.freeBytes),
+                    )
                     LinkButton(stringResource(R.string.home_refresh)) { vm.refresh() }
                 }
             }
+        }
+
+        /* The one action a first-time user should take. */
+        item {
+            HeroCard(
+                title = stringResource(R.string.home_hero_title),
+                body = stringResource(R.string.home_hero_body),
+                action = stringResource(R.string.home_hero_action),
+                onClick = onOpenStudio,
+            )
         }
 
         item {
@@ -143,16 +230,26 @@ fun HomeScreen(
                     label = stringResource(R.string.home_total),
                     value = formatBytes(ui.totalBytes),
                 )
-                if (lowStorage) {
-                    Banner(
-                        text = stringResource(
-                            R.string.home_low_storage,
-                            formatBytes(ui.freeBytes),
-                        ),
-                        warning = true,
-                    )
-                }
+                AnimatedBanner(
+                    visible = lowStorage,
+                    text = stringResource(
+                        R.string.home_low_storage,
+                        ltr(formatBytes(ui.freeBytes)),
+                    ),
+                    warning = true,
+                )
             }
+        }
+
+        item {
+            StorageAccessCard(
+                report = ui.access,
+                mode = ui.mode,
+                onGrant = grant,
+                onOpenSettings = vm::openAppSettings,
+                onPickTree = { gameTree.launchSafe<android.net.Uri?>(null) { _ -> } },
+                onChooseMode = { _ -> /* home is read-only: Radio Studio picks */ },
+            )
         }
 
         item {
@@ -214,21 +311,11 @@ fun HomeScreen(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    PrimaryButton(
-                        text = stringResource(R.string.nav_studio),
-                        onClick = onOpenStudio,
-                        modifier = Modifier.weight(1f),
-                    )
-                    PrimaryButton(
+                    SecondaryButton(
                         text = stringResource(R.string.nav_custom),
                         onClick = onOpenCustom,
                         modifier = Modifier.weight(1f),
                     )
-                }
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
                     SecondaryButton(
                         text = stringResource(R.string.nav_obb),
                         onClick = onOpenObb,

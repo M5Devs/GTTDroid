@@ -22,6 +22,25 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
+set(GTT_SHINE_SOURCES
+  third_party/shine/bitstream.c
+  third_party/shine/huffman.c
+  third_party/shine/info.c
+  third_party/shine/kernels.c
+  third_party/shine/kernels_arm.c
+  third_party/shine/kernels_x86.c
+  third_party/shine/l3bitstream.c
+  third_party/shine/l3loop.c
+  third_party/shine/l3mdct.c
+  third_party/shine/l3subband.c
+  third_party/shine/layer3.c
+  third_party/shine/precomputed_tables.c
+  third_party/shine/psy.c
+  third_party/shine/resample.c
+  third_party/shine/reservoir.c
+  third_party/shine/tables.c
+)
+
 set(GTT_SOURCES
   src/gtt_error.c
   src/gtt_crc32.c
@@ -30,13 +49,37 @@ set(GTT_SOURCES
   src/io/gtt_mem.c
   src/io/gtt_file.c
   src/io/gtt_dir.c
+  src/io/gtt_window.c
   src/zip_obb/gtt_zip_parse.c
+  src/zip_obb/gtt_zip_lookup.c
   src/zip_obb/gtt_zip_patch.c
   src/osw/gtt_osw.c
   src/osw/gtt_osw_pack.c
   src/osw/gtt_osw_unpack.c
   src/osw/gtt_audio.c
+  src/osw/gtt_id3.c
+  src/osw/gtt_osw_rebuild.c
+  src/osw/gtt_osw_profile.c
+  src/audio/gtt_resample.c
+  src/audio/gtt_wav.c
+  src/audio/gtt_convert.c
+  src/audio/gtt_minimp3.c
 )
+
+# shine (LGPL-2.1-or-later, see THIRD_PARTY.md) is fixed-point C with its own
+# warning profile; it is built separately so gtt-core stays -Wall -Wextra clean.
+add_library(gtt_shine STATIC ${GTT_SHINE_SOURCES})
+add_library(GTT::Shine ALIAS gtt_shine)
+target_include_directories(gtt_shine PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/third_party/shine>
+)
+target_compile_definitions(gtt_shine PRIVATE _DEFAULT_SOURCE)
+if(MSVC)
+  target_compile_options(gtt_shine PRIVATE /w)
+else()
+  target_compile_options(gtt_shine PRIVATE -w)
+endif()
+set_target_properties(gtt_shine PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 add_library(gtt_core STATIC ${GTT_SOURCES})
 add_library(GTT::Core ALIAS gtt_core)
@@ -48,7 +91,16 @@ target_include_directories(gtt_core
   PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/src/io
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/audio
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/minimp3
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/shine
 )
+
+target_link_libraries(gtt_core PUBLIC gtt_shine)
+if(NOT MSVC)
+  # sin/sqrt for the resampler kernel and the encoder's maths.
+  target_link_libraries(gtt_core PUBLIC m)
+endif()
 
 target_compile_definitions(gtt_core PRIVATE
   _DEFAULT_SOURCE

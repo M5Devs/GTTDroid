@@ -29,10 +29,19 @@ def run(cli, *args, expect_ok=True):
     return proc
 
 
+FRAME_BYTES = 417  # 144 * 128000 / 44100, MPEG-1 Layer III
+
+
 def mp3(mono=True, size=512):
+    """Consecutive Layer III frames: a lone sync word is not audio."""
     header = bytes([0xFF, 0xFB, 0x90, 0xC0 if mono else 0x00])
-    body = bytes((i * 7) % 256 for i in range(size - 4))
-    return header + body
+    out = bytearray(size)
+    for at in range(0, size - 3, FRAME_BYTES):
+        out[at : at + 4] = header
+    for at in range(size):
+        if at % FRAME_BYTES >= 4:
+            out[at] = (at * 7) & 0x7F
+    return bytes(out)
 
 
 def wav(mono=True, samples=64):

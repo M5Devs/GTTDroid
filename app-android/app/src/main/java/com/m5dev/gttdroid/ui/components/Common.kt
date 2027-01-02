@@ -7,15 +7,17 @@
 
 package com.m5dev.gttdroid.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.AssistChip
-import androidx.compose.ui.res.stringResource
-import com.m5dev.gttdroid.R
-import com.m5dev.gttdroid.data.PathCheck
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,10 +26,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -38,10 +42,144 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
+import com.m5dev.gttdroid.R
+import com.m5dev.gttdroid.data.PathCheck
+
+/**
+ * The Chomsky wordmark, kept at its own aspect ratio. Pass a height; the width
+ * follows, so the mark never looks stretched or squashed on a 360 dp screen.
+ */
+@Composable
+fun GttMark(height: Int, modifier: Modifier = Modifier, tint: Color? = null) {
+    val painter = painterResource(R.drawable.ic_gtt_mark)
+    val size = painter.intrinsicSize
+    val width = if (size.height > 0f) height * (size.width / size.height) else height * 3f
+    Icon(
+        painter = painter,
+        contentDescription = null,
+        tint = tint ?: MaterialTheme.colorScheme.primary,
+        modifier = modifier.width(width.dp).height(height.dp),
+    )
+}
+
+/**
+ * The one card a first-time user must not miss: an invitation with a single
+ * action, tinted with the brand amber instead of shouting with a fill colour.
+ */
+@Composable
+fun HeroCard(
+    title: String,
+    body: String,
+    action: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    mark: Boolean = true,
+) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (mark) {
+                    GttMark(height = 20)
+                    Spacer(Modifier.width(10.dp))
+                }
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+            }
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            PrimaryButton(text = action, onClick = onClick, modifier = Modifier.fillMaxWidth())
+        }
+    }
+}
+
+/**
+ * "Nothing here yet" with a reason and the one button that fixes it. Every
+ * empty state uses this so the app never shows a bare blank list.
+ */
+@Composable
+fun EmptyState(
+    icon: ImageVector,
+    title: String,
+    body: String,
+    action: String? = null,
+    onAction: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Column(
+            Modifier.padding(horizontal = 16.dp, vertical = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(28.dp),
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            if (action != null && onAction != null) {
+                PrimaryButton(
+                    text = action,
+                    onClick = onAction,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+}
+
+/** A banner that slides in and out instead of appearing between two frames. */
+@Composable
+fun AnimatedBanner(
+    visible: Boolean,
+    text: String,
+    modifier: Modifier = Modifier,
+    error: Boolean = false,
+    warning: Boolean = false,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn() + expandVertically(),
+        exit = fadeOut() + shrinkVertically(),
+        modifier = modifier,
+    ) {
+        Banner(text = text, error = error, warning = warning)
+    }
+}
 
 /** Amber used by the low-storage warning card. */
 val WarningAccent = Color(0xFFFFB300)
@@ -55,7 +193,7 @@ fun SectionCard(
     content: @Composable () -> Unit,
 ) {
     Card(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().animateContentSize(),
         colors = CardDefaults.cardColors(
             containerColor = if (highlight) WarningContainer else MaterialTheme.colorScheme.surface,
         ),
@@ -96,13 +234,17 @@ fun KeyValueRow(label: String, value: String, valueColor: Color? = null) {
 }
 
 @Composable
-fun StatusPill(text: String, positive: Boolean) {
-    val container = if (positive) {
-        MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f)
-    } else {
-        MaterialTheme.colorScheme.error.copy(alpha = 0.16f)
+fun StatusPill(text: String, positive: Boolean, warning: Boolean = false) {
+    val container = when {
+        warning -> WarningContainer
+        positive -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f)
+        else -> MaterialTheme.colorScheme.error.copy(alpha = 0.16f)
     }
-    val content = if (positive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error
+    val content = when {
+        warning -> WarningAccent
+        positive -> MaterialTheme.colorScheme.secondary
+        else -> MaterialTheme.colorScheme.error
+    }
     Card(colors = CardDefaults.cardColors(containerColor = container)) {
         Text(
             text = text,
@@ -242,6 +384,7 @@ fun PathField(
 }
 
 /** Direct-path shortcuts, shown when the SAF picker cannot be used. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun QuickPathPicks(onPick: (String) -> Unit, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -250,11 +393,10 @@ fun QuickPathPicks(onPick: (String) -> Unit, modifier: Modifier = Modifier) {
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             PathCheck.quickPicks().forEach { pick ->
                 AssistChip(

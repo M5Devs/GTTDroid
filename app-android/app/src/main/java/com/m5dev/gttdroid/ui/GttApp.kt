@@ -7,8 +7,10 @@
 
 package com.m5dev.gttdroid.ui
 
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Home
@@ -19,6 +21,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,6 +36,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -95,7 +99,10 @@ fun GttApp() {
 
     Scaffold(
         bottomBar = {
-            NavigationBar(Modifier.heightIn(min = 84.dp)) {
+            NavigationBar(
+                Modifier.heightIn(min = 80.dp),
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            ) {
                 destinations.forEach { destination ->
                     NavigationBarItem(
                         selected = currentRoute == destination.route,
@@ -112,18 +119,34 @@ fun GttApp() {
                             Icon(
                                 imageVector = destination.icon,
                                 contentDescription = stringResource(destination.label),
+                                modifier = Modifier.size(22.dp),
                             )
                         },
                         label = {
+                            /* Two lines, no letter spacing (Arabic letters
+                             * must not be pushed apart), and a 15 sp line box
+                             * so Arabic descenders are never clipped on a
+                             * 360 dp screen. */
                             Text(
                                 text = stringResource(destination.label),
                                 style = MaterialTheme.typography.labelSmall,
                                 textAlign = TextAlign.Center,
-                                lineHeight = 13.sp,
+                                lineHeight = 15.sp,
+                                letterSpacing = 0.sp,
                                 maxLines = 2,
+                                softWrap = true,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth(),
                             )
                         },
                         alwaysShowLabel = true,
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                            indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ),
                     )
                 }
             }
@@ -142,7 +165,9 @@ fun GttApp() {
                 )
             }
             composable("studio") { RadioStudioScreen() }
-            composable("custom") { CustomRadioScreen() }
+            composable("custom") {
+                CustomRadioScreen(onUseStudio = { navController.navigate("studio") })
+            }
             composable("obb") { ObbScreen() }
             composable("about") {
                 AboutScreen(onOpenUrl = { url -> ShizukuSupport.openUrl(context, url) })

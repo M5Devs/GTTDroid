@@ -12,6 +12,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.m5dev.gttdroid.data.GamePaths
+import com.m5dev.gttdroid.data.Scratch
 import com.m5dev.gttdroid.data.Prefs
 import com.m5dev.gttdroid.data.PathCheck
 import com.m5dev.gttdroid.data.PathReport
@@ -23,6 +24,7 @@ import com.m5dev.gttdroid.native.GttNative
 import com.m5dev.gttdroid.native.GttResult
 import com.m5dev.gttdroid.native.runGtt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -241,49 +243,60 @@ class CustomRadioViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    /** Copies a SAF folder into a game-readable public path. */
     fun importFolder(uri: Uri) {
         viewModelScope.launch {
-            _ui.update { it.copy(busy = true, error = null, message = null, pickerFallback = false) }
-            val context = getApplication<Application>()
-            val name = SafFiles.displayName(context, uri).ifBlank { "RadioFolder" }
-            val cache = File(context.cacheDir, "imports/$name")
-            val copy = withContext(Dispatchers.IO) { SafFiles.copyTree(context, uri, cache) }
-            if (copy.files.isEmpty()) {
-                /* The provider did not hand over a usable tree: fall back to a
-                 * typed path instead of leaving the user with a silent failure. */
-                _ui.update {
-                    it.copy(
-                        busy = false,
-                        pickerFallback = true,
-                        error = copy.error ?: "No files could be read from that folder",
-                    )
-                }
-                return@launch
-            }
-            val target = "/sdcard/Music/GTTDroid/$name"
-            val ok = withContext(Dispatchers.IO) {
-                when {
-                    File("/sdcard/Music").canWrite() -> copyDirectory(cache, File(target))
-                    ShizukuSupport.state(context) == ShizukuState.READY ->
-                        ShizukuSupport.copyDir(cache.absolutePath, target)
-                    else -> false
+            try {
+                importFolderInternal(uri)
+            } finally {
+                /* The SAF copy exists only to reach /sdcard/Music. */
+                withContext(NonCancellable + Dispatchers.IO) {
+                    Scratch.sweep(getApplication())
                 }
             }
+        }
+    }
+
+    /** Copies a SAF folder into a game-readable public path. */
+    private suspend fun importFolderInternal(uri: Uri) {
+        _ui.update { it.copy(busy = true, error = null, message = null, pickerFallback = false) }
+        val context = getApplication<Application>()
+        val name = SafFiles.displayName(context, uri).ifBlank { "RadioFolder" }
+        val cache = File(context.cacheDir, "imports/$name")
+        val copy = withContext(Dispatchers.IO) { SafFiles.copyTree(context, uri, cache) }
+        if (copy.files.isEmpty()) {
+            /* The provider did not hand over a usable tree: fall back to a
+             * typed path instead of leaving the user with a silent failure. */
             _ui.update {
-                if (ok) {
-                    it.copy(
-                        busy = false,
-                        config = it.config.copy(folder = target),
-                        message = "Copied to $target",
-                    )
-                } else {
-                    it.copy(
-                        busy = false,
-                        error = "Cannot write to /sdcard/Music on this Android version; " +
-                            "type a folder path the game can read, or enable Shizuku",
-                    )
-                }
+                it.copy(
+                    busy = false,
+                    pickerFallback = true,
+                    error = copy.error ?: "No files could be read from that folder",
+                )
+            }
+            return
+        }
+        val target = "/sdcard/Music/GTTDroid/$name"
+        val ok = withContext(Dispatchers.IO) {
+            when {
+                File("/sdcard/Music").canWrite() -> copyDirectory(cache, File(target))
+                ShizukuSupport.state(context) == ShizukuState.READY ->
+                    ShizukuSupport.copyDir(cache.absolutePath, target)
+                else -> false
+            }
+        }
+        _ui.update {
+            if (ok) {
+                it.copy(
+                    busy = false,
+                    config = it.config.copy(folder = target),
+                    message = "Copied to $target",
+                )
+            } else {
+                it.copy(
+                    busy = false,
+                    error = "Cannot write to /sdcard/Music on this Android version; " +
+                        "type a folder path the game can read, or enable Shizuku",
+                )
             }
         }
     }

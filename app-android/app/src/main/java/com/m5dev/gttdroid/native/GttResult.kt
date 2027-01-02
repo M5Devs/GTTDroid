@@ -43,6 +43,7 @@ data class GttError(
             16 -> "GTT_ERR_BUFFER_TOO_SMALL"
             17 -> "GTT_ERR_NAME"
             18 -> "GTT_ERR_CANCELLED"
+            19 -> "GTT_ERR_NO_SPACE"
             else -> "GTT_ERR_UNKNOWN"
         }
     }

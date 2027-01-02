@@ -46,6 +46,21 @@ typedef struct file_ctx {
     FILE *fp;
 } file_ctx;
 
+/* ENOSPC must reach the caller as its own code: the Android UI turns it into
+ * "not enough space" instead of a generic I/O failure. */
+static gtt_status errno_status(void) {
+#if defined(ENOSPC) || defined(EDQUOT)
+    if (errno == ENOSPC
+#ifdef EDQUOT
+        || errno == EDQUOT
+#endif
+    ) {
+        return GTT_ERR_NO_SPACE;
+    }
+#endif
+    return GTT_ERR_IO;
+}
+
 static gtt_status file_read(void *ctx, void *buf, size_t len, size_t *out) {
     file_ctx *f = (file_ctx *)ctx;
     size_t got;
@@ -71,7 +86,7 @@ static gtt_status file_write(void *ctx, const void *buf, size_t len,
     }
     put = fwrite(buf, 1, len, f->fp);
     if (put < len && ferror(f->fp)) {
-        return GTT_ERR_IO;
+        return errno_status();
     }
     *out = put;
     return GTT_OK;
@@ -121,18 +136,18 @@ static gtt_status file_size(void *ctx, int64_t *out_size) {
 static gtt_status file_set_size(void *ctx, int64_t size) {
     file_ctx *f = (file_ctx *)ctx;
     if (fflush(f->fp) != 0) {
-        return GTT_ERR_IO;
+        return errno_status();
     }
 #if defined(_WIN32)
     return GTT_CHSIZE(_fileno(f->fp), size) == 0 ? GTT_OK : GTT_ERR_IO;
 #else
-    return GTT_CHSIZE(fileno(f->fp), size) == 0 ? GTT_OK : GTT_ERR_IO;
+    return GTT_CHSIZE(fileno(f->fp), size) == 0 ? GTT_OK : errno_status();
 #endif
 }
 
 static gtt_status file_flush(void *ctx) {
     file_ctx *f = (file_ctx *)ctx;
-    return fflush(f->fp) == 0 ? GTT_OK : GTT_ERR_IO;
+    return fflush(f->fp) == 0 ? GTT_OK : errno_status();
 }
 
 static void file_close(gtt_stream *stream) {

@@ -41,3 +41,26 @@ fun hasEnoughSpace(free: Long, needed: Long, marginPercent: Int = 5): Boolean {
     val margin = needed / 100L * marginPercent
     return free > needed + margin
 }
+
+/**
+ * Space shown right above the Apply button: what the install writes against
+ * what the phone has left. [extraBytes] covers the one-time backup of a
+ * pre-existing station file.
+ */
+data class SpacePlan(
+    val neededBytes: Long,
+    val freeBytes: Long,
+    val ok: Boolean,
+    val tight: Boolean,
+)
+
+fun spacePlan(
+    trackBytes: Long,
+    freeBytes: Long,
+    extraBytes: Long = 0L,
+): SpacePlan {
+    val needed = (trackBytes + extraBytes).coerceAtLeast(0L)
+    val ok = hasEnoughSpace(freeBytes, needed)
+    val tight = ok && freeBytes < needed * 2
+    return SpacePlan(needed, freeBytes, ok, tight)
+}

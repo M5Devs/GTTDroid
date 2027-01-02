@@ -38,7 +38,8 @@ typedef enum gtt_status {
     GTT_ERR_CRC = 15,             /* checksum mismatch                         */
     GTT_ERR_BUFFER_TOO_SMALL = 16, /* reserved: caller buffer too small       */
     GTT_ERR_NAME = 17,            /* unsafe or malformed entry name            */
-    GTT_ERR_CANCELLED = 18        /* reserved: visitor callback asked to stop  */
+    GTT_ERR_CANCELLED = 18,       /* reserved: visitor callback asked to stop  */
+    GTT_ERR_NO_SPACE = 19         /* destination ran out of space (ENOSPC)     */
 } gtt_status;
 
 #define GTT_ERROR_MESSAGE_MAX 256

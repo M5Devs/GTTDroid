@@ -20,10 +20,32 @@ gtt-core (zip_obb, osw, audio probe)   gtt-radio-plugin/core (scan, manifest, co
 | Screen | What it does |
 |---|---|
 | Home | Finds the GTA: SA data/OBB/mods folders, shows free space, plugin state and the Shizuku status with install/setup/grant actions. |
-| Radio Studio | Scans a folder (direct path or SAF copy), probes MP3/WAV headers, packs `.osw` + `.osw.idx`, exports both through SAF, keeps a `.bak` of the previous archive. |
-| Custom Radio | Writes `gtt_radio.ini` for the AML plugin: station name, game-readable folder, icon, volume, recursive scan, autostart and the three playback modes (`random`, `sequential`, `radio`). The playback chips are the only switch for shuffling — they set `shuffle = (playback == "random")`, so the INI can never hold two contradicting values. Installs the file directly or through Shizuku. |
+| Radio Studio | Three steps: pick music, pick a station, install. It rebuilds the vanilla `<CODE>.osw` (from `files/audio/STREAMS` or `main.*.obb`) so only the large music slots change, keeps DJ/jingle entries byte-identical, strips ID3 tags, keeps a byte-free revert marker for the original and writes `.osw` + `.osw.idx` back into the game. The raw pack/export workflow lives under *Advanced details*. |
+| Custom Radio | Needs the AML plugin, and says so with a *Use Radio Studio instead* button when AML is missing. Writes `gtt_radio.ini` for the AML plugin: station name, game-readable folder, icon, volume, recursive scan, autostart and the three playback modes (`random`, `sequential`, `radio`). The playback chips are the only switch for shuffling — they set `shuffle = (playback == "random")`, so the INI can never hold two contradicting values. Installs the file directly or through Shizuku. |
 | OBB Patcher | Lists STORE entries of an OBB, replaces one in place, extracts one, or compacts into a new file. Deflated/encrypted/ZIP64 entries are reported, never modified. |
 | About | Versions, license, links. |
+
+## Nothing is kept twice
+
+The phone this is built for has 32 GB of storage and about 1.4 GB free, and a
+rebuilt station is 50-60 MB, so the app never holds a second copy of anything:
+
+* **Scratch is deleted when the job ends**, not when the app exits. Apply, Pack
+  and Convert run inside `try/finally`, and the `finally` calls
+  `Scratch.sweep()` on `Dispatchers.IO` with `NonCancellable` — so a failed,
+  cancelled or crashed run still leaves the cache empty. `GttApplication`
+  sweeps again on every start, which is what catches a process that was killed
+  mid-write (`cache/apply-*`, `cache/studio/*`, `cache/selection/*`,
+  `cache/imports/*`, `cache/restore-*`, `files/station_stage`, stray `*.osw.tmp`).
+  Only names GTTDroid owns are touched; the rest of `cacheDir` is left alone.
+* **The revert keeps a marker, not a copy.** The original station ships inside
+  the game's OBB, so `station_backup/<CODE>/state.txt` says `obb` and the 60 MB
+  copy is deleted. "Restore original radio" re-extracts that entry from the OBB
+  into cache scratch and puts it back. `backup` is used only when no OBB could
+  be read at install time, and `created` when the station did not exist before
+  (revert deletes ours). `Revert.marker()` is unit-tested for all four cases.
+* **The pack output has no `.bak`.** `GTTDroid/out/<CODE>.osw` is scratch and
+  can be rebuilt from the picks; a failed pack deletes its own partial file.
 
 ## Change detection (manifest auto-sync)
 
@@ -40,6 +62,49 @@ plugin writes as `gtt_radio.manifest`).
 * A successful pack stores the new manifest, so the next diff starts from the
   synced state.
 
+## Branding and launcher icon
+
+The `GTT` wordmark, the adaptive icon and the About-screen mark are all generated
+by [`tools/gen_logo.py`](../tools/gen_logo.py) from Chomsky (SIL OFL 1.1, see
+[`THIRD_PARTY.md`](../THIRD_PARTY.md)); no font binary is shipped or needed — the
+app only carries the resulting path data.
+
+The launcher art is fitted to the 66 dp safe circle (max ink radius exactly
+33 dp of the 108 dp canvas) so the letters stay whole under both the circular
+and the squircle mask, and the foreground carries a 1.2% same-colour stroke:
+Chomsky's hairlines are the first thing to disappear at 48 dp, and fattening
+them in amber keeps the wordmark readable without tracing a muddy dark rim
+through every counter. The themed-icon layer gets the same stroke in white.
+
+| Resource | Role |
+|---|---|
+| `drawable/ic_launcher_background.xml` | solid `#0E1116`, the app's own `darkColorScheme.background` |
+| `drawable/ic_launcher_foreground.xml` | flat `#FFB74D` (`primary`) wordmark, inside the 66 dp safe circle |
+| `drawable/ic_launcher_monochrome.xml` | one-colour layer for Android 13+ themed icons |
+| `mipmap-anydpi-v26/ic_launcher[_round].xml` | `<adaptive-icon>` wiring the three layers |
+| `mipmap-anydpi/ic_launcher[_round].xml` | API 24-25 fallback (no adaptive icons there) |
+| `drawable/ic_gtt_mark.xml` | wordmark mark beside the About title, drawn at 22 dp tall with its own aspect |
+
+Regenerate everything (all files are checked in, this is only needed after a
+geometry or typeface change):
+
+```
+uv venv /tmp/logoenv && uv pip install --python /tmp/logoenv/bin/python fonttools pillow
+/tmp/logoenv/bin/python tools/gen_logo.py --previews     # current face
+/tmp/logoenv/bin/python tools/gen_logo.py --compare      # 4-way sheet
+/tmp/logoenv/bin/python tools/gen_logo.py --face chomsky # or any pinned face
+```
+
+Four SIL OFL blackletter faces are pinned (`unifrakturcook` is the current one;
+`chomsky`, `unifrakturmaguntia`, `grenzegotisch` are one flag away).
+`docs/assets/gtt_logo_candidates.png` compares them — amber and white on
+charcoal, plus 48 dp icons under a circle and a squircle mask.
+
+The script fails the build of the artwork, not the app, if the letters get
+closer than the optical gap, if the ink leaves the 66 dp circle, or if a path
+uses a command outside the `MLHVQCZ` subset. `docs/assets/ic-launcher-{512,48}-
+{circle,squircle}.png` are the resulting renders under both mask shapes.
+
 ## Package identity
 
 `applicationId` / `namespace` are `com.m5dev.gttdroid`; every Kotlin package, the
@@ -50,10 +115,34 @@ means renaming the native symbols too, otherwise every call fails with
 
 ## Storage access
 
-| Android | OBB / folder access | Notes |
+| Android | How a station reaches `Android/data/<game>/files/audio/STREAMS` | Notes |
 |---|---|---|
-| 7–10 | Direct paths with `READ/WRITE_EXTERNAL_STORAGE` | `requestLegacyExternalStorage` is set for Android 10. |
-| 11+ | SAF for user files; Shizuku for `Android/data` | Shizuku is optional, never bundled, and only used to write into the game folder. |
+| 7–9 | Direct path after the runtime grant | Legacy storage is the default below API 29. |
+| 10 (API 29) | Direct path after `WRITE_EXTERNAL_STORAGE` + `isExternalStorageLegacy()` | `requestLegacyExternalStorage="true"` is what keeps the flag true with `targetSdk = 35`; without the runtime grant the write is refused. |
+| 10 + OEM block (ColorOS) | Shizuku (if installed) or a SAF tree over `files/` | Some ROMs return `EACCES` on `Android/data` even with the grant. |
+| 11+ | Shizuku, or a SAF tree over `files/` | `Android/data` is hidden from app paths; Shizuku is optional and never bundled. |
+
+`StorageAccess.report()` reads the whole picture in one pass — `SDK_INT`,
+`isExternalStorageLegacy()`, the read/write grants, `mkdirs()` of the target,
+a one-byte `<CODE>.probe` write (deleted immediately, errno kept:
+`EACCES`/`EROFS`/`ENOSPC`/`EPERM`), Shizuku state and whether its shell really
+answers, and the persisted SAF tree. From that it picks `DIRECT`, `SHIZUKU` or
+`SAF` and the exact action the **Grant storage access** button must run
+(runtime permission → app settings when permanently denied → Shizuku
+install/start/grant → SAF picker). The same card is on the Home dashboard and
+above the Radio Studio install step, so both always agree, and it refreshes on
+`ON_RESUME` so returning from Settings is enough.
+
+Every write failure carries those lines as **Technical details** under the
+banner (copyable), and the install itself streams once into
+`<CODE>.osw.tmp` next to the destination — nothing is written unless the probe
+passed, so a blocked ROM cannot leave a half-written station behind.
+
+Permissions: `READ_EXTERNAL_STORAGE` (maxSdk 32), `WRITE_EXTERNAL_STORAGE`
+(maxSdk 29), `requestLegacyExternalStorage` for Android 10 direct paths, and
+`moe.shizuku.manager.permission.API_V23` (merged from the Shizuku client) plus
+a `<queries>` entry so the optional Shizuku app stays visible on Android 11+.
+The app posts no notifications, so `POST_NOTIFICATIONS` is not requested.
 
 Large files are never loaded into RAM: every engine call streams through a
 64 KB buffer over a duplicated file descriptor, and operations can be cancelled
@@ -83,6 +172,30 @@ dialog; `GttApplication` installs a default uncaught-exception handler that
 writes `filesDir/crash_last.txt` before the process dies, and the next launch
 shows that report.
 
+### Radio Studio: the three-tap install
+
+1. **Pick your music** — SAF folder (copied to a cache working set) or a typed
+   direct path. Tracks show a state, never a scary warning: `Ready`,
+   `Auto-cleaned (ID3)`, or `Unreadable file`.
+2. **Choose a station** — the eleven vanilla SA stations with localized names;
+   Radio Los Santos is preselected and marked *Recommended*. The police radio
+   (`AA`) is deliberately absent because overwriting it breaks the wanted
+   level dispatch.
+3. **Install** — free-space is checked first (`~X needed · Y free`, plus the
+   size of the backup copy). Failures are actionable: *game has not unpacked
+   its audio yet* or *Android blocked the write, grant access below*, each with
+   a one-tap fix. Success shows a success card with *Open GTA: SA* and
+   *Restore original radio*.
+
+`RadioInstaller` resolves the original in this order: `files/audio/STREAMS`
+(direct path, then the persisted SAF tree) and last the OBB through
+`ParcelFileDescriptor`. Writes go to the direct directory when it is writable,
+otherwise through the SAF tree the user granted once
+(`Android/data/com.rockstargames.gtasa/files`). Originals are copied into
+`filesDir/station_backup/<CODE>/` together with a `state.txt` marker, which is
+what "Restore original radio" uses to put the file back — or to delete the
+override when the station had no file before.
+
 ### RTL and BiDi
 
 Paths, package ids, file names and sizes are rendered through `LtrText` /
@@ -108,7 +221,10 @@ copies to keep in sync.
 ## Localization
 
 Every user-facing string lives in `res/values/strings.xml` (English) and
-`res/values-ar/strings.xml` (Arabic); the two files must keep identical keys.
+`res/values-ar/strings.xml` (Arabic); the two files must keep identical keys,
+and `StringParityTest` enforces it (keys, plurals and `%1$s` placeholders) on
+every JVM test run. Counts use `<plurals>` — Arabic has six quantity forms, so
+`"1 tracks"` cannot reappear.
 Arabic strings embed `\u2066`/`\u2069` around Latin technical fragments so the
 rendered order matches the source order.
 
