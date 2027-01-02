@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- API 25 round icon: the artwork is already centred and round-safe,
-     so the non-adaptive variant is the same drawable. -->
-<inset xmlns:android="http://schemas.android.com/apk/res/android"
-    android:drawable="@mipmap/ic_launcher" />

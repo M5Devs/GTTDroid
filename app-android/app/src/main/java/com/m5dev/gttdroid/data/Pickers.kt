@@ -9,6 +9,7 @@ package com.m5dev.gttdroid.data
 
 import android.content.ActivityNotFoundException
 import android.net.Uri
+import android.os.Build
 import android.provider.DocumentsContract
 import androidx.activity.result.ActivityResultLauncher
 
@@ -30,9 +31,19 @@ fun <T> ActivityResultLauncher<T>.launchSafe(input: T, onFailure: (String) -> Un
     }
 }
 
-/** ColorOS sometimes returns a plain document URI where a tree was requested. */
+/**
+ * ColorOS sometimes returns a plain document URI where a tree was requested.
+ * Tree URIs exist from API 21 but `DocumentsContract.isTreeUri` only from 24,
+ * so below that the "tree/<id>" path shape is checked by hand - the same rule
+ * the framework applies.
+ */
 fun isUsableTree(uri: Uri): Boolean = try {
-    DocumentsContract.isTreeUri(uri)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        DocumentsContract.isTreeUri(uri)
+    } else {
+        val segments = uri.pathSegments
+        segments.size >= 2 && segments[0] == "tree"
+    }
 } catch (e: Throwable) {
     false
 }

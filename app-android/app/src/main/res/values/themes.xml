@@ -1,9 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.GttDroid" parent="android:Theme.Material.Light.NoActionBar">
+    <!--
+      API 21-22 base theme. `windowLightStatusBar` is API 23, so it lives in
+      values-v23/themes.xml; both qualifiers define the same style name, which
+      is how a single theme grows an attribute with the platform.
+    -->
+    <style name="Theme.GttDroid.Base" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/window_background</item>
         <item name="android:statusBarColor">@color/window_background</item>
         <item name="android:navigationBarColor">@color/window_background</item>
-        <item name="android:windowLightStatusBar">true</item>
     </style>
+
+    <style name="Theme.GttDroid" parent="Theme.GttDroid.Base" />
 </resources>

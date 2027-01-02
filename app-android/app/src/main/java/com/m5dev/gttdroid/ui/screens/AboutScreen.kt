@@ -23,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.intl.Locale
 import androidx.compose.ui.unit.dp
 import com.m5dev.gttdroid.BuildConfig
 import com.m5dev.gttdroid.R
@@ -96,7 +97,18 @@ fun AboutScreen(onOpenUrl: (String) -> Unit) {
         item {
             SectionCard(title = stringResource(R.string.about_links)) {
                 LinkButton(stringResource(R.string.about_source)) {
-                    onOpenUrl("https://github.com/gttdroid/GTTDroid")
+                    onOpenUrl("https://github.com/M5Devs/GTTDroid")
+                }
+                LinkButton(stringResource(R.string.about_docs)) {
+                    /* Arabic readers land on the Arabic guide, everyone else on
+                     * the repository front page. */
+                    onOpenUrl(
+                        if (Locale.current.language == "ar") {
+                            "https://github.com/M5Devs/GTTDroid/blob/main/README.ar.md"
+                        } else {
+                            "https://github.com/M5Devs/GTTDroid#readme"
+                        },
+                    )
                 }
                 LinkButton(stringResource(R.string.about_coffee)) {
                     onOpenUrl("https://www.buymeacoffee.com/gttdroid")

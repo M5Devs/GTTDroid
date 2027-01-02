@@ -10,11 +10,18 @@
 <p align="center">
   <a href="https://github.com/M5Devs/GTTDroid/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/M5Devs/GTTDroid/actions/workflows/ci.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="License: GPL-3.0-or-later" src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue"></a>
-  <img alt="Platform" src="https://img.shields.io/badge/platform-Android%207.0%2B-3DDC84">
+  <img alt="Platform" src="https://img.shields.io/badge/platform-Android%205.0%2B-3DDC84">
   <img alt="No assets" src="https://img.shields.io/badge/game%20assets-none-lightgrey">
 </p>
 
+<p align="center">
+  <a href="README.ar.md">اقرأ الدليل بالعربية</a> ·
+  <a href="https://github.com/M5Devs/GTTDroid/releases">Releases</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a>
+</p>
+
 > **العربية** — GTTDroid صندوق أدوات حر لتعديل إصدارات أندرويد من لعبة GTA: San Andreas.
+> الدليل الكامل بالعربية في [`README.ar.md`](README.ar.md).
 > يضيف موسيقاك إلى محطة راديو داخل اللعبة بثلاث نقرات، بدون روت وبدون إضافات،
 > ويحتوي المستودع على الشيفرة فقط: لا أصول من اللعبة ولا ملفات محمية.
 
@@ -61,6 +68,10 @@ This produces:
 
 Every target is built with `-Wall -Wextra` (add `-DGTT_WARNINGS_AS_ERRORS=ON` for
 `-Werror`).
+One portability note: 32-bit bionic before API 24 has no 64-bit `fseeko`/`ftello`,
+so a standalone 32-bit cross-build of `gtt-core` needs `android-24` or newer (the
+Android app supports `android-21` by supplying those two functions itself, see
+`app-android/app/src/main/cpp/stdio_off64_compat.c`).
 The library is plain C11 with no platform-specific headers in its public API, so
 it cross-compiles with the Android NDK toolchain as-is:
 

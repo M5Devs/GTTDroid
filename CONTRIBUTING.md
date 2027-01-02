@@ -132,7 +132,7 @@ Notes:
 ## 5. Regenerating the wordmark and the icon
 
 Everything the app ships as artwork (`docs/assets/gtt_logo.svg`, the adaptive
-icon layers, the API 24–25 fallback and the in-app mark) is generated, never
+icon layers, the API 21–25 bitmap fallbacks and the in-app mark) is generated, never
 hand-drawn:
 
 ```sh

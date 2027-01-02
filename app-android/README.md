@@ -1,5 +1,8 @@
 # app-android (M3) — GTTDroid companion app
 
+**Runs on Android 5.0+ (`minSdk = 21`)**, `armeabi-v7a` and `arm64-v8a`,
+`targetSdk = 35`.
+
 Kotlin + Jetpack Compose app that drives the portable engines from
 [`gtt-core`](../gtt-core) and [`gtt-radio-plugin/core`](../gtt-radio-plugin/core)
 through a thin JNI bridge. Nothing in `gtt-core/` knows about Android: the app
@@ -82,7 +85,7 @@ through every counter. The themed-icon layer gets the same stroke in white.
 | `drawable/ic_launcher_foreground.xml` | flat `#FFB74D` (`primary`) wordmark, inside the 66 dp safe circle |
 | `drawable/ic_launcher_monochrome.xml` | one-colour layer for Android 13+ themed icons |
 | `mipmap-anydpi-v26/ic_launcher[_round].xml` | `<adaptive-icon>` wiring the three layers |
-| `mipmap-anydpi/ic_launcher[_round].xml` | API 24-25 fallback (no adaptive icons there) |
+| `mipmap-{mdpi..xxxhdpi}/ic_launcher[_round].png` | API 21-25 fallback: real bitmaps (48–192 px), because several Android 5–7 launchers refuse a vector tile |
 | `drawable/ic_gtt_mark.xml` | wordmark mark beside the About title, drawn at 22 dp tall with its own aspect |
 
 Regenerate everything (all files are checked in, this is only needed after a

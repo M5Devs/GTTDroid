@@ -4,6 +4,22 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+/*
+ * Release signing comes from the environment so the keys never live in the
+ * repository: ANDROID_KEYSTORE_* in CI (see .github/workflows/release.yml) is
+ * decoded to a file and exported as GTT_KEYSTORE_FILE plus the three
+ * GTT_* secrets. Without all four values the release build stays unsigned,
+ * which is what a plain `assembleRelease` on a laptop should produce.
+ */
+val releaseKeystore = System.getenv("GTT_KEYSTORE_FILE")
+val releaseKeyAlias = System.getenv("GTT_KEY_ALIAS")
+val releaseStorePassword = System.getenv("GTT_KEYSTORE_PASSWORD")
+val releaseKeyPassword = System.getenv("GTT_KEY_PASSWORD")
+val hasReleaseKey = !releaseKeystore.isNullOrBlank() &&
+    !releaseKeyAlias.isNullOrBlank() &&
+    !releaseStorePassword.isNullOrBlank() &&
+    !releaseKeyPassword.isNullOrBlank()
+
 android {
     namespace = "com.m5dev.gttdroid"
     compileSdk = 35
@@ -11,9 +27,13 @@ android {
 
     defaultConfig {
         applicationId = "com.m5dev.gttdroid"
-        minSdk = 24
+        /* Android 5.0. Shizuku's client AARs declare 23/24, so the manifest
+         * overrides their floor with tools:overrideLibrary; nothing from them
+         * is loaded below API 29 (see data/ShizukuBridge.kt). */
+        minSdk = 21
         targetSdk = 35
-        versionCode = 1
+        /* major * 10000 + minor * 100 + patch -> 1.0.0 */
+        versionCode = 10000
         versionName = "1.0.0"
 
         ndk {
@@ -27,6 +47,17 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasReleaseKey) {
+            create("release") {
+                storeFile = file(releaseKeystore!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -35,6 +66,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+            if (hasReleaseKey) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
         debug {
             isMinifyEnabled = false
@@ -73,16 +107,16 @@ android {
 }
 
 dependencies {
-    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-compose:1.9.3")
-    implementation(platform("androidx.compose:compose-bom:2024.10.01"))
+    implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.6")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.6")
-    implementation("androidx.navigation:navigation-compose:2.8.3")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+    implementation("androidx.navigation:navigation-compose:2.8.5")
     implementation("androidx.documentfile:documentfile:1.0.1")
 
     // Official Shizuku client API only (no Shizuku app code is bundled).

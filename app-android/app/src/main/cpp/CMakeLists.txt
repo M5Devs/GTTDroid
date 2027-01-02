@@ -32,9 +32,28 @@ set(GTT_RADIO_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../gtt-radio-plugin/c
 add_subdirectory(${GTT_ROOT} gtt-core)
 add_subdirectory(${GTT_RADIO_ROOT} gtt-radio-core)
 
+# gtt-core opens files with stdio and asks for 64-bit offsets
+# (_FILE_OFFSET_BITS=64). On 32-bit bionic that selects the off64 signatures,
+# which bionic only declares and exports from API 24: at android-21 there is no
+# prototype (implicit-declaration error) and the API 21 `fseeko` symbol takes a
+# 32-bit offset, so binding to it would silently truncate past 2 GB.
+#
+# The shim below supplies `fseeko`/`ftello` for that one configuration with the
+# 64-bit signature the callers already use. It refuses offsets that do not fit
+# in a 32-bit `long` with EOVERFLOW, so a stream past 2 GB fails loudly as
+# GTT_ERR_IO instead of seeking to the wrong place. Nothing in the app puts a
+# 2 GB file through a stdio stream: OBBs are read through fd_stream.cpp
+# (pread/pwrite on the descriptor), only the station archive and folder files go
+# through gtt_file_*, and they are tens of megabytes.
+if(ANDROID AND CMAKE_SYSTEM_VERSION LESS 24 AND NOT ANDROID_ABI STREQUAL "arm64-v8a")
+  target_compile_options(gtt_core PRIVATE
+    -include ${CMAKE_CURRENT_SOURCE_DIR}/stdio_off64_compat.h)
+endif()
+
 add_library(gttdroid SHARED
   fd_stream.cpp
   jni_bridge.cpp
+  stdio_off64_compat.c
 )
 
 target_include_directories(gttdroid PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

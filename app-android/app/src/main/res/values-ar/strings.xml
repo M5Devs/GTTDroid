@@ -112,6 +112,7 @@
     <string name="about_license_title">الترخيص</string>
     <string name="about_license_body">GTTDroid برنامج حر بموجب رخصة GNU GPL v3 أو أحدث. لا يحتوي على أصول اللعبة وليس تابعًا لشركة \u2066Rockstar Games\u2069.</string>
     <string name="about_links">روابط</string>
+    <string name="about_docs">الدليل</string>
     <string name="about_source">الشيفرة المصدرية</string>
     <string name="about_coffee">اشترِ لي قهوة</string>
     <string name="about_shizuku">Shizuku</string>

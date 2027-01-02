@@ -4,7 +4,17 @@
   Copyright (C) 2026 GTTDroid contributors
   SPDX-License-Identifier: GPL-3.0-or-later
 -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!--
+      Android 5.0 (API 21) without dropping the optional Shizuku client: the
+      rikka.shizuku:* AARs declare minSdk 23/24, but none of their classes is
+      ever touched below API 29 (data/ShizukuBridge.kt is the only file that
+      imports them, and every caller checks Build.VERSION.SDK_INT first).
+      They also contribute nothing but a meta-data flag, no component.
+    -->
+    <uses-sdk tools:overrideLibrary="rikka.shizuku.api,rikka.shizuku.provider,rikka.shizuku.aidl,rikka.shizuku.shared" />
 
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"

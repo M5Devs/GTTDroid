@@ -18,8 +18,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.os.ParcelFileDescriptor
-import rikka.shizuku.Shizuku
 import java.io.File
 
 enum class ShizukuState {
@@ -34,6 +32,14 @@ object ShizukuSupport {
     const val PACKAGE = "moe.shizuku.privileged.api"
     const val RELEASES_URL = "https://github.com/RikkaApps/Shizuku/releases/latest"
 
+    /**
+     * The lowest API where Shizuku may be used at all. Android 11+ needs it to
+     * reach `Android/data`; on Android 10 it is the fallback for ROMs (ColorOS
+     * among them) that block the write anyway. Below this the app runs with no
+     * Shizuku class loaded - [ShizukuBridge] is never touched.
+     */
+    const val MIN_SDK = 29
+
     /** Android 11+ cannot write Android/data at all, so Shizuku is required. */
     fun needed(sdkInt: Int): Boolean = sdkInt >= 30
 
@@ -41,24 +47,26 @@ object ShizukuSupport {
      * Shizuku also runs on Android 10, where it is only a fallback for ROMs
      * (ColorOS among them) that block Android/data despite the permission.
      */
-    fun supported(sdkInt: Int): Boolean = sdkInt >= 29
+    fun supported(sdkInt: Int): Boolean = sdkInt >= MIN_SDK
 
     fun state(context: Context): ShizukuState {
+        /* Spelled as an API-29 comparison so lint (and the reader) can see that
+         * nothing below it may touch ShizukuBridge. */
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return ShizukuState.NOT_NEEDED
         val sdk = Build.VERSION.SDK_INT
-        if (!supported(sdk)) return ShizukuState.NOT_NEEDED
         if (!isInstalled(context)) {
             /* Only advertise the install on Android 11+, where nothing else works. */
             return if (needed(sdk)) ShizukuState.NOT_INSTALLED else ShizukuState.NOT_NEEDED
         }
         val running = try {
-            Shizuku.pingBinder()
+            ShizukuBridge.pingBinder()
         } catch (error: Throwable) {
             false
         }
         if (!running) return ShizukuState.NOT_RUNNING
         return try {
-            val granted = Shizuku.isPreV11() ||
-                Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+            val granted = ShizukuBridge.isPreV11() ||
+                ShizukuBridge.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
             if (granted) ShizukuState.READY else ShizukuState.PERMISSION_NEEDED
         } catch (error: Throwable) {
             ShizukuState.PERMISSION_NEEDED
@@ -72,11 +80,14 @@ object ShizukuSupport {
         false
     }
 
-    fun requestPermission(): Boolean = try {
-        Shizuku.requestPermission(0)
-        true
-    } catch (error: Throwable) {
-        false
+    fun requestPermission(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        return try {
+            ShizukuBridge.requestPermission(0)
+            true
+        } catch (error: Throwable) {
+            false
+        }
     }
 
     fun openInstallPage(context: Context) {
@@ -89,27 +100,10 @@ object ShizukuSupport {
         runCatching { context.startActivity(intent) }
     }
 
-    /*
-     * Shizuku 13.x keeps newProcess() private in its client API, so the shell
-     * bridge is resolved once through reflection. Without Shizuku (or when the
-     * method is missing) every call fails cleanly and callers fall back to SAF.
-     */
-    private val newProcess: java.lang.reflect.Method? by lazy {
-        runCatching {
-            Shizuku::class.java
-                .getDeclaredMethod(
-                    "newProcess",
-                    Array<String>::class.java,
-                    Array<String>::class.java,
-                    String::class.java,
-                )
-                .apply { isAccessible = true }
-        }.getOrNull()
-    }
-
     /** Runs a shell command through Shizuku; returns the exit code or -1. */
     fun runShell(vararg command: String): Int {
-        val method = newProcess ?: return -1
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return -1
+        val method = ShizukuBridge.newProcess ?: return -1
         return try {
             val process = method.invoke(
                 null,
