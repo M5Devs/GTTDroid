@@ -675,7 +675,10 @@ class RadioInstaller(
     private suspend fun openFromApks(code: String): Source? {
         val install = GameApk.install(context)
         if (install == null) {
-            apkNotes = listOf("${GamePaths.PACKAGE}: not installed")
+            /* "Not installed" was a lie on Android 11+ before <queries> listed
+             * the game: the package manager hides what the manifest does not
+             * name. GameApk.refusal now carries which of the two it is. */
+            apkNotes = listOf(GameApk.refusal ?: "${GamePaths.PACKAGE}: not installed")
             return null
         }
         val notes = mutableListOf<String>()
@@ -835,7 +838,7 @@ class RadioInstaller(
         appendLine("checked installed APK:")
         val install = GameApk.install(context)
         if (install == null) {
-            appendLine("  ${GamePaths.PACKAGE}: not installed")
+            appendLine("  " + (GameApk.refusal ?: "${GamePaths.PACKAGE}: not installed"))
         } else {
             install.archives.forEach { appendLine("  ${it.path} (${it.bytes} bytes)") }
             apkNotes.forEach { appendLine("  $it") }

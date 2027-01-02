@@ -62,6 +62,18 @@ assets are DEFLATE.
   replace/compact, which rewrite 32-bit fields. New tests build a sparse
   2.3 GB archive (ZIP32 and ZIP64) and a 512 KiB DEFLATE stream; both prove
   the lookup and flat RSS.
+* **"Not installed" on an Oppo A73 that had GTA: SA installed.** Since
+  Android 11 the package manager hides every app the calling manifest does not
+  name, so `getApplicationInfo()` throws `NameNotFoundException` for an
+  installed game — Technical details read
+  `com.rockstargames.gtasa: not installed` against a phone running `2.11.277`.
+  `<queries>` listed only Shizuku. It now lists the game too, which also
+  repairs **Open game** (it uses `getLaunchIntentForPackage`, which needs the
+  same visibility). `GameApk.refusal` names the three possible reasons —
+  invisible/not installed, hidden under a cloned or repacked id, or installed
+  but reporting no APK path — and the report prints it instead of a bare "not
+  installed". A JVM test compares `GamePaths.PACKAGE` with the `<queries>`
+  block, and CI checks `aapt2 dump xmltree` on the built APK.
 * **The banner showed "not found" for archives that were found but
   unreadable.** `InstallException` now carries the native one-liner
   (`GTT_ERR_…: …`), the banner prints it, and Technical details repeats it
@@ -101,6 +113,11 @@ listing all twelve.
   is not on its no-compress list, and `.osw` is not on it. gtt-core now carries
   its own inflater (flat RSS, 32 KiB history), so a DEFLATE station in an APK
   is read instead of reported missing.
+* **The game is visible to the app again.** Android 11+ hides any package the
+  manifest does not name, so a phone with GTA: SA installed reported
+  `com.rockstargames.gtasa: not installed` and **Open game** did nothing.
+  `<queries>` now lists the game alongside Shizuku, and a CI step asserts it
+  with `aapt2 dump xmltree` on the built APK.
 * **The banner tells the truth.** `InstallException` carries the native
   one-liner (`GTT_ERR_…: …`), so "found but unreadable" no longer reads as
   "not found"; Technical details repeats it above the archive report.
@@ -126,6 +143,11 @@ GTA: SA بحجم 2.46 جيجا بتعدّي 2 جيجا قبل أول محطة، 
 * **DEFLATE بفك ضغط في نوافذ 64 كيلو.** `aapt2` بيضغط كل ملف مش في قائمة
   «ماتضغطهوش»، و`.osw` مش فيها. gtt-core بقى فيه فاك ضغط خاص بيه (ذاكرة
   ثابتة، تاريخ 32 كيلو)، فمحطة DEFLATE جوّه APK بتتقرا بدل ما تتقال مفقودة.
+* **اللعبة بقت ظاهرة للتطبيق.** أندرويد 11+ بيخفي أي حزمة مش مذكورة في
+  `AndroidManifest`، فكان موبايل فيه GTA: SA مثبت بيقول
+  `com.rockstargames.gtasa: not installed`، وزرار **افتح اللعبة** ما كانش
+  بيعمل حاجة. `<queries>` بقى فيه اللعبة جنب Shizuku، وخطوة في CI بتتأكد
+  من ده بـ `aapt2 dump xmltree` على الـ APK المبني.
 * **اللافتة بتقول الحقيقة.** `InstallException` بقى شايل سطر المكتبة الأصلية
   (`GTT_ERR_…: …`)، فـ«موجود بس مش مقروء» مش هيتقري «مش موجود»؛
   والتفاصيل التقنية بتعيده فوق تقرير الأرشيفات.

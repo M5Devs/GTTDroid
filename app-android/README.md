@@ -129,6 +129,14 @@ stores that one asset as DEFLATE:
    no `main.*.obb` at all: its `assets/audio/streams/<CODE>.osw` lives inside
    `base.apk`, and an APK is a ZIP, so the same window reads it. Handing the
    2.46 GB file around is never necessary and never happens.
+
+   This lookup only works because `AndroidManifest.xml` names the game in
+   `<queries>`: since Android 11 the package manager throws
+   `NameNotFoundException` for an installed app the calling manifest does not
+   list, which read as "not installed" on a phone running 2.11.277 (and
+   silently broke *Open game*, which needs the same visibility).
+   `ManifestQueriesTest` compares `GamePaths.PACKAGE` with the `<queries>`
+   block, and CI re-checks the built APK with `aapt2 dump xmltree`.
 3. `files/audio/STREAMS/<CODE>.osw` (direct, Shizuku or the SAF tree), which may
    already be our own earlier output — hence last.
 

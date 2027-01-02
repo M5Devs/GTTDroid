@@ -77,6 +77,16 @@ object GameApk {
     /** Last answer without touching the package manager; null when unknown. */
     fun peek(): GameInstall? = cached?.second
 
+    /**
+     * Why the last [install] came back null, in one line, or null when the game
+     * was found. `NameNotFoundException` is the interesting case: since Android
+     * 11 the package manager also throws it for an app the caller cannot see,
+     * so the line has to name both possibilities instead of saying "missing".
+     */
+    @Volatile
+    var refusal: String? = null
+        private set
+
     fun invalidate() {
         cached = null
     }
@@ -85,14 +95,30 @@ object GameApk {
         val info = try {
             context.packageManager.getApplicationInfo(GamePaths.PACKAGE, 0)
         } catch (error: PackageManager.NameNotFoundException) {
+            val line = "${GamePaths.PACKAGE}: the package manager has no record " +
+                "of it - not installed, or installed under another id (a " +
+                "cloned/repacked build). <queries> in the manifest is what " +
+                "makes an installed app visible on Android 11+."
+            refusal = line
+            Log.w(TAG, line)
             return null
         } catch (error: Throwable) {
+            val line = "${GamePaths.PACKAGE}: the package manager failed: " +
+                (error.message ?: error.javaClass.simpleName)
+            refusal = line
+            Log.w(TAG, line, error)
             return null
         }
         val paths = LinkedHashSet<String>()
         info.sourceDir?.takeIf { it.isNotBlank() }?.let(paths::add)
         info.splitSourceDirs?.filter { it.isNotBlank() }?.forEach(paths::add)
-        if (paths.isEmpty()) return null
+        if (paths.isEmpty()) {
+            val line = "${GamePaths.PACKAGE}: installed, but it reports no APK path"
+            refusal = line
+            Log.w(TAG, line)
+            return null
+        }
+        refusal = null
         return GameInstall(paths.map { GameArchive(it, File(it).length()) })
     }
 
