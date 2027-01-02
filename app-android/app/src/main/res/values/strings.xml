@@ -228,9 +228,9 @@
     <string name="access_need_permission">Storage permission needed</string>
     <string name="access_blocked">Game folder is blocked</string>
     <string name="access_target">Target folder</string>
-    <string name="access_os">Android %1$d</string>
-    <string name="access_os_legacy">Android %1$d · legacy storage</string>
-    <string name="access_os_scoped">Android %1$d · scoped storage</string>
+    <string name="access_os">Android</string>
+    <string name="access_os_legacy">%1$d · legacy storage</string>
+    <string name="access_os_scoped">%1$d · scoped storage</string>
     <string name="access_write">Write test</string>
     <string name="access_write_ok">passed</string>
     <string name="access_mode">Install path</string>

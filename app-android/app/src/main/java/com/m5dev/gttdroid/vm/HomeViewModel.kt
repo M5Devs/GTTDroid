@@ -9,10 +9,13 @@ package com.m5dev.gttdroid.vm
 
 import android.app.Application
 import android.os.Build
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.m5dev.gttdroid.data.GamePaths
 import com.m5dev.gttdroid.data.GameStatus
+import com.m5dev.gttdroid.data.ShizukuEvent
+import com.m5dev.gttdroid.data.ShizukuProbe
 import com.m5dev.gttdroid.data.ShizukuState
 import com.m5dev.gttdroid.data.ShizukuSupport
 import com.m5dev.gttdroid.data.Storage
@@ -36,6 +39,7 @@ data class HomeUi(
     val freeBytes: Long = -1,
     val totalBytes: Long = -1,
     val shizuku: ShizukuState = ShizukuState.NOT_NEEDED,
+    val shizukuProbe: ShizukuProbe = ShizukuProbe(),
     val access: StorageReport? = null,
     val mode: StorageMode? = null,
     val loading: Boolean = true,
@@ -49,10 +53,30 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     val ui: StateFlow<HomeUi> = _ui.asStateFlow()
 
     init {
+        /* The sticky listener fires now if the binder is already there, and on
+         * every later grant/death, so the card never sits on a stale state
+         * after the user starts Shizuku and comes back. */
+        ShizukuSupport.startWatching { event -> onShizukuEvent(event) }
         refresh()
     }
 
+    private fun onShizukuEvent(event: ShizukuEvent) {
+        Log.i("GTTDroid", "shizuku event $event -> refresh")
+        refresh()
+    }
+
+    override fun onCleared() {
+        ShizukuSupport.stopWatching()
+        super.onCleared()
+    }
+
+    /**
+     * Rebuilds the whole dashboard, including a fresh Shizuku probe. The cached
+     * shell answer is dropped first so "Refresh" really re-runs pingBinder()
+     * and `sh -c true` instead of replaying the last success.
+     */
     fun refresh() {
+        ShizukuSupport.resetProbe()
         viewModelScope.launch {
             _ui.update { it.copy(loading = true) }
             val snapshot = withContext(Dispatchers.IO) {
@@ -68,7 +92,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     game = GamePaths.detect(),
                     freeBytes = Storage.freeBytes(base),
                     totalBytes = Storage.totalBytes(base),
-                    shizuku = ShizukuSupport.state(context),
+                    shizuku = ShizukuSupport.stateOf(report.shizukuProbe, Build.VERSION.SDK_INT),
+                    shizukuProbe = report.shizukuProbe,
                     access = report,
                     mode = report.preferred,
                     loading = false,

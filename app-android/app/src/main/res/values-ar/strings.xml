@@ -236,9 +236,9 @@
     <string name="access_need_permission">إذن التخزين مطلوب</string>
     <string name="access_blocked">مجلد اللعبة محجوب</string>
     <string name="access_target">المجلد الهدف</string>
-    <string name="access_os">أندرويد %1$d</string>
-    <string name="access_os_legacy">أندرويد %1$d · تخزين قديم</string>
-    <string name="access_os_scoped">أندرويد %1$d · تخزين مقيّد</string>
+    <string name="access_os">أندرويد</string>
+    <string name="access_os_legacy">%1$d · تخزين قديم</string>
+    <string name="access_os_scoped">%1$d · تخزين مقيّد</string>
     <string name="access_write">اختبار الكتابة</string>
     <string name="access_write_ok">ناجح</string>
     <string name="access_mode">مسار التثبيت</string>

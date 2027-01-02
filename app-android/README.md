@@ -128,8 +128,8 @@ means renaming the native symbols too, otherwise every call fails with
 `StorageAccess.report()` reads the whole picture in one pass — `SDK_INT`,
 `isExternalStorageLegacy()`, the read/write grants, `mkdirs()` of the target,
 a one-byte `<CODE>.probe` write (deleted immediately, errno kept:
-`EACCES`/`EROFS`/`ENOSPC`/`EPERM`), Shizuku state and whether its shell really
-answers, and the persisted SAF tree. From that it picks `DIRECT`, `SHIZUKU` or
+`EACCES`/`EROFS`/`ENOSPC`/`EPERM`), a `ShizukuProbe` (`installed`, `ping`,
+`permission`, `shell`, `uid`) and the persisted SAF tree. From that it picks `DIRECT`, `SHIZUKU` or
 `SAF` and the exact action the **Grant storage access** button must run
 (runtime permission → app settings when permanently denied → Shizuku
 install/start/grant → SAF picker). The same card is on the Home dashboard and
@@ -146,6 +146,37 @@ Permissions: `READ_EXTERNAL_STORAGE` (maxSdk 32), `WRITE_EXTERNAL_STORAGE`
 `moe.shizuku.manager.permission.API_V23` (merged from the Shizuku client) plus
 a `<queries>` entry so the optional Shizuku app stays visible on Android 11+.
 The app posts no notifications, so `POST_NOTIFICATIONS` is not requested.
+
+### Shizuku: the provider is mandatory
+
+Shizuku does not push its binder to clients; the client asks for it through a
+`ContentProvider` callback, so the app must declare
+`rikka.shizuku.ShizukuProvider`:
+
+```xml
+<provider
+    android:name="rikka.shizuku.ShizukuProvider"
+    android:authorities="${applicationId}.shizuku"
+    android:enabled="true"
+    android:exported="true"
+    android:multiprocess="false"
+    android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+```
+
+Without it the app compiles and runs, but `Shizuku.pingBinder()` is `false`
+forever and the card shows `NOT_RUNNING` on a device where Shizuku is running
+and granted (the Oppo A73 / Android 12 report). `dev.rikka.shizuku:provider`
+only adds the `moe.shizuku.client.V3_SUPPORT` meta-data; the component is the
+app's job.
+
+On top of the provider, `ShizukuSupport.startWatching()` registers
+`addBinderReceivedListenerSticky` (fires at once when the binder is already
+there), `addBinderDeadListener` and `addRequestPermissionResultListener`, and
+`stopWatching()` removes the same instances. The Home dashboard refreshes on
+every event, and its **Refresh** button drops the cached shell answer so
+`pingBinder()` and `sh -c true` really run again. Each event is logged as
+`GTTDroid/Shizuku: event=BINDER_RECEIVED ping=true`, so `adb logcat -s
+GTTDroid/Shizuku` shows the sequence when a device still misbehaves.
 
 Large files are never loaded into RAM: every engine call streams through a
 64 KB buffer over a duplicated file descriptor, and operations can be cancelled

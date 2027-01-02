@@ -34,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -287,6 +288,12 @@ fun HomeScreen(
                                 vm.openUrl(SHIZUKU_VIDEO)
                             }
                         }
+                        /* The binder can arrive while the Shizuku app is in the
+                         * foreground; a tap here re-runs pingBinder() instead
+                         * of waiting for the next resume. */
+                        SecondaryButton(stringResource(R.string.home_refresh)) {
+                            vm.refresh()
+                        }
                     }
                     ShizukuState.PERMISSION_NEEDED -> {
                         Text(
@@ -300,6 +307,16 @@ fun HomeScreen(
                     ShizukuState.READY -> StatusPill(
                         text = stringResource(R.string.home_shizuku_ready),
                         positive = true,
+                    )
+                }
+                if (ui.shizuku != ShizukuState.READY) {
+                    /* Field-by-field detail: which of the three independent
+                     * checks failed. Mirrors the copyable diagnostics. */
+                    Text(
+                        text = ui.shizukuProbe.describe(),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }

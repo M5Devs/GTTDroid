@@ -18,6 +18,7 @@
 
 package com.m5dev.gttdroid.data
 
+import android.content.pm.PackageManager
 import androidx.annotation.RequiresApi
 import rikka.shizuku.Shizuku
 import java.lang.reflect.Method
@@ -33,6 +34,56 @@ internal object ShizukuBridge {
     fun checkSelfPermission(): Int = Shizuku.checkSelfPermission()
 
     fun requestPermission(requestCode: Int) = Shizuku.requestPermission(requestCode)
+
+    /** "Deny and don't ask again": the grant button would do nothing. */
+    fun shouldShowRequestPermissionRationale(): Boolean =
+        runCatching { Shizuku.shouldShowRequestPermissionRationale() }.getOrDefault(false)
+
+    /** 0 for root, 2000 for ADB. Diagnostics only. */
+    fun uid(): Int = runCatching { Shizuku.getUid() }.getOrDefault(-1)
+
+    /*
+     * Binder lifecycle. Shizuku's binder is delivered by
+     * `rikka.shizuku.ShizukuProvider` (declared in AndroidManifest.xml); until
+     * it arrives pingBinder() is false however alive the Shizuku app is. The
+     * sticky listener fires immediately when the binder is already there, which
+     * is what keeps the UI off a frozen NOT_RUNNING.
+     */
+    private var watcher: ((ShizukuEvent) -> Unit)? = null
+
+    private val received = Shizuku.OnBinderReceivedListener {
+        watcher?.invoke(ShizukuEvent.BINDER_RECEIVED)
+    }
+
+    private val dead = Shizuku.OnBinderDeadListener {
+        watcher?.invoke(ShizukuEvent.BINDER_DEAD)
+    }
+
+    private val permission = Shizuku.OnRequestPermissionResultListener { _, grantResult ->
+        watcher?.invoke(
+            if (grantResult == PackageManager.PERMISSION_GRANTED) {
+                ShizukuEvent.PERMISSION_GRANTED
+            } else {
+                ShizukuEvent.PERMISSION_DENIED
+            },
+        )
+    }
+
+    /** Registers all three listeners once; a second call swaps the callback. */
+    fun watch(onEvent: (ShizukuEvent) -> Unit) {
+        watcher = onEvent
+        Shizuku.addBinderReceivedListenerSticky(received)
+        Shizuku.addBinderDeadListener(dead)
+        Shizuku.addRequestPermissionResultListener(permission)
+    }
+
+    /** Removes the same instances [watch] added. Safe to call twice. */
+    fun unwatch() {
+        watcher = null
+        runCatching { Shizuku.removeBinderReceivedListener(received) }
+        runCatching { Shizuku.removeBinderDeadListener(dead) }
+        runCatching { Shizuku.removeRequestPermissionResultListener(permission) }
+    }
 
     /*
      * Shizuku 13.x keeps newProcess() private in its client API, so the shell

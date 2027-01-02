@@ -8,6 +8,30 @@ The block between the `release:v1.0.0` markers below is what
 `.github/workflows/release.yml` attaches to the GitHub Release, so it is written
 for someone reading the release page, in English and Arabic.
 
+## [1.1.0] - unreleased
+
+Not tagged yet: this is the experimental build pushed to CI for the Oppo A73
+(Android 12) and Oppo A15 (Android 10) test pass.
+
+### Fixed
+
+* **Shizuku reported NOT_RUNNING while Shizuku was running.** The app never
+  received the binder because `rikka.shizuku.ShizukuProvider` was missing from
+  `AndroidManifest.xml`: `Shizuku.pingBinder()` stayed `false` no matter what
+  the Shizuku app did. The provider is declared now, and the app also registers
+  `addBinderReceivedListenerSticky`, `addBinderDeadListener` and
+  `addRequestPermissionResultListener` (removed with the same instances when the
+  screen goes away), so the card updates the moment the binder arrives or dies
+  and after the permission dialog closes.
+* **The Storage Access card printed `أندرويد d$1%`.** The label row rendered
+  `access_os` (`Android %1$d`) without passing the API level, so the raw
+  specifier reached the screen and read right-to-left as `d$1%`. The label is a
+  plain word now and the version stays on the value line beneath it.
+* Diagnostics now separate the three independent Shizuku checks
+  (`installed`, `ping`, `permission`, `shell`, `uid`) instead of one
+  `shizuku=NOT_RUNNING` line, and log each binder event under the
+  `GTTDroid/Shizuku` logcat tag.
+
 ## [1.0.0] - 2026-12-29
 
 <!-- release:v1.0.0:start -->

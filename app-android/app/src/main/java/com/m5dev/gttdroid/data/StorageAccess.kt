@@ -65,6 +65,7 @@ data class StorageReport(
     val shizuku: ShizukuState,
     val shizukuShell: Boolean,
     val safTree: Boolean,
+    val shizukuProbe: ShizukuProbe = ShizukuProbe(),
 ) {
     /** API <= 29 with the permission declared but not granted yet. */
     val needsRuntimePermission: Boolean
@@ -93,7 +94,7 @@ data class StorageReport(
                 "permanentlyDenied=$permanentlyDenied",
         )
         appendLine("${write.describe()}")
-        appendLine("shizuku=$shizuku shell=$shizukuShell")
+        appendLine("shizuku=$shizuku ${shizukuProbe.describe()}")
         appendLine("safTree=$safTree preferred=${preferred ?: "none"}")
     }.trimEnd()
 }
@@ -230,6 +231,7 @@ object StorageAccess {
         val writeGranted = hasPermission(context, WRITE)
         val readGranted = hasPermission(context, READ)
         val declared = declaresWrite(sdk)
+        val shizukuProbe = ShizukuSupport.probe(context)
         val rationale = if (activity != null && sdk >= 23) {
             try {
                 ActivityCompat.shouldShowRequestPermissionRationale(activity, WRITE)
@@ -249,9 +251,12 @@ object StorageAccess {
             targetDir = target.absolutePath,
             targetExists = target.isDirectory,
             write = probe(target, "$probeName.probe"),
-            shizuku = ShizukuSupport.state(context),
-            shizukuShell = ShizukuSupport.shellReady(),
+            /* One probe, three answers: state, shell and the field-by-field
+             * detail diagnostics print (ping vs permission vs shell). */
+            shizuku = ShizukuSupport.stateOf(shizukuProbe, sdk),
+            shizukuShell = shizukuProbe.shell,
             safTree = treeUri != null,
+            shizukuProbe = shizukuProbe,
         )
         return report
     }
