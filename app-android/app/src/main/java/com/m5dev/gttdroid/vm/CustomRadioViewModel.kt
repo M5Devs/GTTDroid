@@ -11,6 +11,7 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.m5dev.gttdroid.data.ErrorCenter
 import com.m5dev.gttdroid.data.GameApk
 import com.m5dev.gttdroid.data.GamePaths
 import com.m5dev.gttdroid.data.Scratch
@@ -211,14 +212,16 @@ class CustomRadioViewModel(application: Application) : AndroidViewModel(applicat
                 return@launch
             }
             val target = "$dataDir/mods/gtt_radio.ini"
-            val ok = withContext(Dispatchers.IO) {
-                ShizukuSupport.copyFile(iniFile.absolutePath, target)
+            /* Streamed from here: the shell runs as uid 2000 and cannot open
+             * this app's cache to `cp` the file itself. */
+            val result = withContext(Dispatchers.IO) {
+                ShizukuSupport.writeFile(iniFile, target)
             }
             _ui.update {
                 it.copy(
                     busy = false,
-                    message = if (ok) "Installed with Shizuku: $target" else null,
-                    error = if (ok) null else "Shizuku copy failed",
+                    message = if (result.ok) "Installed with Shizuku: $target" else null,
+                    error = if (result.ok) null else "Shizuku write failed: ${result.describe()}",
                 )
             }
         }
@@ -284,7 +287,11 @@ class CustomRadioViewModel(application: Application) : AndroidViewModel(applicat
             when {
                 File("/sdcard/Music").canWrite() -> copyDirectory(cache, File(target))
                 ShizukuSupport.state(context) == ShizukuState.READY ->
-                    ShizukuSupport.copyDir(cache.absolutePath, target)
+                    ShizukuSupport.copyTree(cache, target).also { result ->
+                        if (!result.ok) {
+                            ErrorCenter.log("Custom radio", "copy ${cache.path}: ${result.describe()}")
+                        }
+                    }.ok
                 else -> false
             }
         }

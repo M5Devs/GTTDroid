@@ -218,7 +218,8 @@
         <item quantity="one">%d file</item>
         <item quantity="other">%d files</item>
     </plurals>
-    <string name="err_no_original">No station archive found. GTTDroid checked files/audio/STREAMS, main.*.obb and the installed game APK; open Technical details for what each one holds. Start the game once (or pick main.*.obb in OBB Tools), then tap Apply again. Nothing was changed.</string>
+    <string name="err_no_original">No station archive found. GTTDroid checked %1$s, %2$s and the installed game APK; open Technical details for what each one holds. Start the game once (or pick %2$s in OBB Tools), then tap Apply again. Nothing was changed.</string>
+    <string name="err_no_original_reason">No station archive found (%1$s). Open Technical details for the archive-by-archive report. Nothing was changed.</string>
     <string name="err_write_failed">Android blocked writing to the game folder. Grant access below, then tap Apply again. Nothing was changed.</string>
     <string name="err_no_space">Not enough space: this install needs %1$s and the phone has %2$s free. Nothing was changed.</string>
     <string name="game_folder_granted">Game folder granted</string>

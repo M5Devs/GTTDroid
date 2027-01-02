@@ -559,7 +559,10 @@ static void test_error_cases(void) {
     {
         gtt_stream *sink = NULL;
         CHECK(gtt_mem_stream_new(&sink, &err) == GTT_OK);
-        CHECK(gtt_zip_extract(zip, "b.bin", sink, &err) == GTT_ERR_COMPRESSED);
+        /* Method 8 is extracted by inflating now; this payload is not a real
+         * DEFLATE stream, so the failure is a format/CRC one, not "we cannot
+         * read compressed entries". */
+        CHECK(gtt_zip_extract(zip, "b.bin", sink, &err) != GTT_OK);
         CHECK(gtt_zip_extract(zip, "c.bin", sink, &err) == GTT_ERR_ENCRYPTED);
         CHECK(gtt_zip_extract(zip, "missing", sink, &err) == GTT_ERR_NOT_FOUND);
         gtt_stream_close(sink);

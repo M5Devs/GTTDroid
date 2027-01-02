@@ -67,17 +67,111 @@ static char *zip_name_dup(const uint8_t *raw, size_t len) {
     return name;
 }
 
-static int extra_has_zip64(const uint8_t *extra, size_t len) {
+/*
+ * Resolves the 32-bit sentinel fields of a Central Directory record from its
+ * 0x0001 extra field. The values appear in this order, and only for the fields
+ * that hold 0xFFFFFFFF (offset) / 0xFFFF (disk): uncompressed size, compressed
+ * size, local header offset, disk number. Writers do disagree about that, so a
+ * field is taken when the sentinel is set *and* the extra is long enough.
+ */
+static gtt_status apply_zip64_extra(const uint8_t *extra, size_t len,
+                                   uint64_t *uncomp, uint64_t *comp,
+                                   uint64_t *local_offset, gtt_error *err) {
     size_t pos = 0;
+
     while (pos + 4 <= len) {
         uint16_t id = gtt_le16(extra + pos);
         uint16_t sz = gtt_le16(extra + pos + 2);
-        if (id == GTT_ZIP_EXTRA_ZIP64) {
-            return 1;
+        size_t at = pos + 4;
+        size_t end = at + (size_t)sz;
+        if (end > len) {
+            end = len;
         }
-        pos += 4u + (size_t)sz;
+        if (id == GTT_ZIP_EXTRA_ZIP64) {
+            uint64_t *slots[3];
+            size_t count = 0;
+            slots[count++] = *uncomp == 0xFFFFFFFFu ? uncomp : NULL;
+            slots[count++] = *comp == 0xFFFFFFFFu ? comp : NULL;
+            slots[count++] = *local_offset == 0xFFFFFFFFu ? local_offset : NULL;
+            for (size_t i = 0; i < count; i++) {
+                if (slots[i] == NULL) {
+                    continue;
+                }
+                if (at + 8 > end) {
+                    return gtt_error_set(
+                        err, GTT_ERR_TRUNCATED, (int64_t)pos,
+                        "ZIP64 extra field is shorter than its offsets");
+                }
+                *slots[i] = gtt_le64(extra + at);
+                at += 8;
+            }
+            return GTT_OK;
+        }
+        pos = end;
     }
-    return 0;
+    if (*uncomp == 0xFFFFFFFFu || *comp == 0xFFFFFFFFu ||
+        *local_offset == 0xFFFFFFFFu) {
+        return gtt_error_set(err, GTT_ERR_ZIP64, (int64_t)pos,
+                             "an entry needs ZIP64 values but carries no "
+                             "0x0001 extra field");
+    }
+    return GTT_OK;
+}
+
+/*
+ * Reads the ZIP64 end-of-central-directory record located by the locator that
+ * sits immediately before the classic EOCD. Only the fields the reader needs
+ * are validated: a ZIP64 archive is read-only here, replace/compact refuse it.
+ */
+static gtt_status parse_eocd64(gtt_zip *zip, uint64_t locator_abs,
+                               uint64_t *out_anchor, uint64_t *out_cd_size,
+                               uint64_t *out_cd_offset, gtt_error *err,
+                               uint32_t *out_total) {
+    uint8_t loc[GTT_ZIP_EOCD64_LOCATOR_SIZE];
+    uint8_t rec[GTT_ZIP_EOCD64_SIZE];
+    uint64_t rec_abs;
+    gtt_status st;
+
+    st = zip_read_at(zip, locator_abs, loc, sizeof(loc), err);
+    if (st != GTT_OK) {
+        return st;
+    }
+    if (gtt_le32(loc + 4) != 0 || gtt_le32(loc + 16) != 1) {
+        return gtt_error_set(err, GTT_ERR_MULTI_DISK, (int64_t)locator_abs,
+                             "multi-disk ZIP64 archives are not supported");
+    }
+    rec_abs = gtt_le64(loc + 8);
+    if (rec_abs > (uint64_t)zip->file_size ||
+        (uint64_t)zip->file_size - rec_abs < GTT_ZIP_EOCD64_SIZE) {
+        return gtt_error_set(err, GTT_ERR_TRUNCATED, (int64_t)rec_abs,
+                             "ZIP64 end record lies past end of file");
+    }
+    st = zip_read_at(zip, rec_abs, rec, sizeof(rec), err);
+    if (st != GTT_OK) {
+        return st;
+    }
+    if (gtt_le32(rec) != GTT_ZIP_SIG_EOCD64) {
+        return gtt_error_set(err, GTT_ERR_FORMAT, (int64_t)rec_abs,
+                             "ZIP64 end record signature is missing");
+    }
+    if (gtt_le32(rec + 16) != 0 || gtt_le32(rec + 20) != 0) {
+        return gtt_error_set(err, GTT_ERR_MULTI_DISK, (int64_t)rec_abs,
+                             "multi-disk ZIP64 archives are not supported");
+    }
+    {
+        uint64_t total = gtt_le64(rec + 32);
+        if (total > 0xFFFFFFFFu) {
+            return gtt_error_set(err, GTT_ERR_UNSUPPORTED, (int64_t)rec_abs,
+                                 "archive declares %llu entries",
+                                 (unsigned long long)total);
+        }
+        *out_total = (uint32_t)total;
+    }
+    *out_anchor = rec_abs;
+    *out_cd_size = gtt_le64(rec + 40);
+    *out_cd_offset = gtt_le64(rec + 48);
+    zip->zip64 = 1;
+    return GTT_OK;
 }
 
 static gtt_status parse_eocd(gtt_zip *zip, gtt_error *err) {
@@ -86,13 +180,13 @@ static gtt_status parse_eocd(gtt_zip *zip, gtt_error *err) {
     size_t i;
     int found = -1;
     uint64_t eocd_abs;
-    uint32_t entries_this_disk;
-    uint32_t cd_size;
-    uint32_t cd_offset;
+    uint64_t anchor;
+    uint64_t cd_size;
+    uint64_t cd_offset;
+    uint32_t total;
     uint16_t comment_len;
     uint16_t disk_no;
     uint16_t cd_disk;
-    uint32_t total;
     int64_t base_signed;
 
     tail_len = (size_t)((uint64_t)zip->file_size <
@@ -135,48 +229,98 @@ static gtt_status parse_eocd(gtt_zip *zip, gtt_error *err) {
     eocd_abs = (uint64_t)zip->file_size - tail_len + (uint64_t)found;
     disk_no = gtt_le16(tail + found + 4);
     cd_disk = gtt_le16(tail + found + 6);
-    entries_this_disk = gtt_le16(tail + found + 8);
     total = gtt_le16(tail + found + 10);
     cd_size = gtt_le32(tail + found + 12);
     cd_offset = gtt_le32(tail + found + 16);
     comment_len = gtt_le16(tail + found + 20);
+    anchor = eocd_abs;
 
-    if (eocd_abs >= 20) {
-        uint8_t locator[4];
-        gtt_status st = zip_read_at(zip, eocd_abs - 20, locator,
-                                    sizeof(locator), err);
+    /*
+     * A > 4 GiB archive (or any writer that always emits ZIP64) carries a
+     * 0x06064b50 record and its 0x07064b50 locator right before the classic
+     * EOCD. The classic fields are then either 0xFFFFFFFF placeholders or the
+     * low 32 bits, so the locator decides. ARCHIVES IN THE 2-4 GiB RANGE ARE
+     * THE COMMON CASE: the offsets still fit 32 bits, but the writer may have
+     * switched to ZIP64, and refusing those used to make a 2.46 GiB AIO APK
+     * look like it had no station at all.
+     */
+    if (eocd_abs >= GTT_ZIP_EOCD64_LOCATOR_SIZE) {
+        uint8_t sig[4];
+        uint64_t locator_abs = eocd_abs - GTT_ZIP_EOCD64_LOCATOR_SIZE;
+        gtt_status st = zip_read_at(zip, locator_abs, sig, sizeof(sig), err);
         if (st != GTT_OK) {
             free(tail);
             return st;
         }
-        if (gtt_le32(locator) == GTT_ZIP_SIG_EOCD64_LOCATOR) {
+        if (gtt_le32(sig) == GTT_ZIP_SIG_EOCD64_LOCATOR) {
+            uint64_t z_cd_size = 0;
+            uint64_t z_cd_offset = 0;
+            uint32_t z_total = 0;
+            st = parse_eocd64(zip, locator_abs, &anchor, &z_cd_size,
+                              &z_cd_offset, err, &z_total);
+            if (st != GTT_OK) {
+                /* Those 20 bytes are just the end of the last Central
+                 * Directory record: a file name could end with the locator
+                 * signature by chance. Refuse only when the classic record
+                 * needs ZIP64 (placeholders); otherwise it is authoritative. */
+                if (total == 0xFFFFu || cd_size == 0xFFFFFFFFu ||
+                    cd_offset == 0xFFFFFFFFu) {
+                    free(tail);
+                    return st;
+                }
+                gtt_error_clear(err);
+                goto classic_eocd;
+            }
+            if (!(total == 0xFFFFu || cd_size == 0xFFFFFFFFu ||
+                  cd_offset == 0xFFFFFFFFu) &&
+                (z_total != total || z_cd_size != cd_size ||
+                 z_cd_offset != cd_offset)) {
+                free(tail);
+                return gtt_error_set(
+                    err, GTT_ERR_FORMAT, (int64_t)eocd_abs,
+                    "the ZIP64 and classic EOCD records disagree");
+            }
+            total = z_total;
+            cd_size = z_cd_size;
+            cd_offset = z_cd_offset;
+        } else if (cd_size == 0xFFFFFFFFu || cd_offset == 0xFFFFFFFFu) {
             free(tail);
-            return gtt_error_set(err, GTT_ERR_ZIP64, (int64_t)eocd_abs,
-                                 "ZIP64 archives are not supported");
+            return gtt_error_set(
+                err, GTT_ERR_ZIP64, (int64_t)eocd_abs,
+                "archive declares ZIP64 offsets but has no ZIP64 locator");
         }
-    }
-    if (total == 0xFFFFu || cd_size == 0xFFFFFFFFu ||
-        cd_offset == 0xFFFFFFFFu) {
+    } else if (cd_size == 0xFFFFFFFFu || cd_offset == 0xFFFFFFFFu) {
         free(tail);
         return gtt_error_set(err, GTT_ERR_ZIP64, (int64_t)eocd_abs,
-                             "ZIP64 archives are not supported");
+                             "archive declares ZIP64 offsets but has no "
+                             "ZIP64 locator");
     }
-    if (disk_no != 0 || cd_disk != 0 || entries_this_disk != total) {
+classic_eocd:
+    if (disk_no != 0 || cd_disk != 0) {
         free(tail);
         return gtt_error_set(err, GTT_ERR_MULTI_DISK, (int64_t)eocd_abs,
                              "multi-disk archives are not supported");
     }
-    if ((uint64_t)cd_size + (uint64_t)cd_offset > eocd_abs) {
+    if (zip->zip64 == 0 && gtt_le16(tail + found + 8) != total) {
+        free(tail);
+        return gtt_error_set(err, GTT_ERR_MULTI_DISK, (int64_t)eocd_abs,
+                             "multi-disk archives are not supported");
+    }
+    if (cd_size > anchor || cd_offset > anchor - cd_size) {
         free(tail);
         return gtt_error_set(err, GTT_ERR_RANGE, (int64_t)eocd_abs,
                              "Central Directory extends past its EOCD");
     }
-
-    base_signed = (int64_t)eocd_abs - (int64_t)cd_size - (int64_t)cd_offset;
+    base_signed = (int64_t)anchor - (int64_t)cd_size - (int64_t)cd_offset;
     if (base_signed < 0) {
         free(tail);
         return gtt_error_set(err, GTT_ERR_FORMAT, (int64_t)eocd_abs,
                              "inconsistent Central Directory size/offset");
+    }
+    if (cd_size < GTT_ZIP_CENTRAL_SIZE && total != 0) {
+        free(tail);
+        return gtt_error_set(err, GTT_ERR_FORMAT, (int64_t)eocd_abs,
+                             "entry count does not fit the Central Directory");
     }
     if (total > cd_size / GTT_ZIP_CENTRAL_SIZE) {
         free(tail);
@@ -185,8 +329,8 @@ static gtt_status parse_eocd(gtt_zip *zip, gtt_error *err) {
     }
 
     zip->base = (uint64_t)base_signed;
-    zip->cd_offset = zip->base + (uint64_t)cd_offset;
-    zip->cd_size = (uint64_t)cd_size;
+    zip->cd_offset = zip->base + cd_offset;
+    zip->cd_size = cd_size;
     zip->eocd_offset = eocd_abs;
     zip->total_entries = total;
     zip->disk_no = disk_no;
@@ -235,9 +379,9 @@ static gtt_status parse_central_directory(gtt_zip *zip, gtt_error *err) {
         uint16_t comment_len;
         uint16_t flags;
         uint16_t method;
-        uint32_t comp_size;
-        uint32_t uncomp_size;
-        uint32_t local_offset;
+        uint64_t comp_size;
+        uint64_t uncomp_size;
+        uint64_t local_offset;
         uint8_t *name_raw;
         uint64_t data_offset;
         gtt_status st;
@@ -310,12 +454,13 @@ static gtt_status parse_central_directory(gtt_zip *zip, gtt_error *err) {
                 return st;
             }
             e.extra_len = extra_len;
-            if (extra_has_zip64(e.extra, extra_len)) {
-                gtt_status code =
-                    gtt_error_set(err, GTT_ERR_ZIP64, (int64_t)pos,
-                                  "entry '%s' uses ZIP64 fields", e.pub.name);
+            /* 2-4 GiB archives: a writer may put ZIP64 sizes/offsets in the
+             * 0x0001 extra even though plain 32-bit values would fit. */
+            st = apply_zip64_extra(e.extra, extra_len, &uncomp_size,
+                                   &comp_size, &local_offset, err);
+            if (st != GTT_OK) {
                 entry_free(&e);
-                return code;
+                return st;
             }
         }
         if (comment_len > 0) {
@@ -363,11 +508,10 @@ static gtt_status parse_central_directory(gtt_zip *zip, gtt_error *err) {
             entry_free(&e);
             return code;
         }
-        data_offset = zip->base + (uint64_t)local_offset +
-                      GTT_ZIP_LOCAL_SIZE + (uint64_t)name_len +
-                      (uint64_t)gtt_le16(lfh + 28);
-        if (data_offset + (uint64_t)comp_size >
-            (uint64_t)zip->file_size) {
+        data_offset = zip->base + local_offset + GTT_ZIP_LOCAL_SIZE +
+                      (uint64_t)name_len + (uint64_t)gtt_le16(lfh + 28);
+        if (data_offset > (uint64_t)zip->file_size ||
+            comp_size > (uint64_t)zip->file_size - data_offset) {
             gtt_status code =
                 gtt_error_set(err, GTT_ERR_TRUNCATED, (int64_t)data_offset,
                               "payload of '%s' extends past end of file",
@@ -480,6 +624,10 @@ const gtt_zip_entry *gtt_zip_find(const gtt_zip *zip, const char *name) {
         }
     }
     return NULL;
+}
+
+int gtt_zip_is_zip64(const gtt_zip *zip) {
+    return zip != NULL && zip->zip64;
 }
 
 int gtt_zip_is_dirty(const gtt_zip *zip) { return zip != NULL && zip->dirty; }

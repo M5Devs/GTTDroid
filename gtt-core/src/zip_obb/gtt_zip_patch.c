@@ -17,6 +17,7 @@
 #include "gtt/gtt_crc32.h"
 #include "gtt/gtt_mem.h"
 #include "gtt/gtt_zip.h"
+#include "gtt_inflate_internal.h"
 #include "gtt_internal.h"
 #include "gtt_zip_internal.h"
 
@@ -47,6 +48,11 @@ gtt_status zip_build_central(gtt_buf *buf, const zip_entry *e,
     if (name_len > 0xFFFFu) {
         return gtt_error_set(err, GTT_ERR_TOO_LARGE, -1,
                              "entry name is too long for ZIP32");
+    }
+    if (e->pub.compressed_size > 0xFFFFFFFFu ||
+        e->pub.uncompressed_size > 0xFFFFFFFFu) {
+        return gtt_error_set(err, GTT_ERR_TOO_LARGE, -1,
+                             "entry '%s' exceeds ZIP32 limits", e->pub.name);
     }
     st = gtt_buf_append_u32(buf, GTT_ZIP_SIG_CENTRAL);
     if (st == GTT_OK) {
@@ -370,6 +376,11 @@ gtt_status gtt_zip_replace(gtt_zip *zip, const char *name, gtt_stream *data,
         return gtt_error_set(err, GTT_ERR_UNSUPPORTED, -1,
                              "the archive was opened read-only");
     }
+    if (zip->zip64) {
+        return gtt_error_set(err, GTT_ERR_ZIP64, -1,
+                             "ZIP64 archives are read-only here; replace and "
+                             "compact rewrite 32-bit fields");
+    }
     if ((uint64_t)size > UINT32_MAX) {
         return gtt_error_set(err, GTT_ERR_TOO_LARGE, -1,
                              "payload exceeds the ZIP32 limit");
@@ -441,24 +452,45 @@ gtt_status gtt_zip_extract(gtt_zip *zip, const char *name, gtt_stream *out,
         return gtt_error_set(err, GTT_ERR_ENCRYPTED, -1,
                              "entry '%s' is encrypted", name);
     }
-    if (e->pub.method != GTT_ZIP_METHOD_STORE) {
+    if (e->pub.method != GTT_ZIP_METHOD_STORE &&
+        e->pub.method != GTT_ZIP_METHOD_DEFLATE) {
         return gtt_error_set(err, GTT_ERR_COMPRESSED, -1,
-                             "entry '%s' is not STORE-compressed (method %u)",
-                             name, (unsigned)e->pub.method);
-    }
-    buf = (uint8_t *)malloc(GTT_DEFAULT_BUFFER_SIZE);
-    if (buf == NULL) {
-        return gtt_error_set(err, GTT_ERR_OUT_OF_MEMORY, -1, "out of memory");
+                             "entry '%s' uses unsupported method %u", name,
+                             (unsigned)e->pub.method);
     }
     st = gtt_stream_seek(zip->stream, (int64_t)e->pub.data_offset,
                          GTT_SEEK_SET);
-    if (st == GTT_OK) {
+    if (st != GTT_OK) {
+        return gtt_error_set(err, st, (int64_t)e->pub.data_offset,
+                             "seek failed");
+    }
+    if (e->pub.method == GTT_ZIP_METHOD_DEFLATE) {
+        uint64_t written = 0;
+        st = gtt_inflate_stream(zip->stream, e->pub.compressed_size, out,
+                                &written, &crc, NULL, err);
+        if (st != GTT_OK) {
+            return st;
+        }
+        if (written != e->pub.uncompressed_size) {
+            return gtt_error_set(
+                err, GTT_ERR_CRC, (int64_t)e->pub.data_offset,
+                "'%s' inflated to %llu bytes, the Central Directory says "
+                "%llu",
+                name, (unsigned long long)written,
+                (unsigned long long)e->pub.uncompressed_size);
+        }
+    } else {
+        buf = (uint8_t *)malloc(GTT_DEFAULT_BUFFER_SIZE);
+        if (buf == NULL) {
+            return gtt_error_set(err, GTT_ERR_OUT_OF_MEMORY, -1,
+                                 "out of memory");
+        }
         st = gtt_stream_copy(zip->stream, out, e->pub.compressed_size, buf,
                              GTT_DEFAULT_BUFFER_SIZE, &crc, err);
-    }
-    free(buf);
-    if (st != GTT_OK) {
-        return st;
+        free(buf);
+        if (st != GTT_OK) {
+            return st;
+        }
     }
     if (crc != e->pub.crc32) {
         return gtt_error_set(err, GTT_ERR_CRC, (int64_t)e->pub.data_offset,
@@ -483,6 +515,10 @@ gtt_status gtt_zip_compact(gtt_zip *zip, gtt_stream *out, gtt_error *err) {
     if (out == zip->stream) {
         return gtt_error_set(err, GTT_ERR_INVALID_ARGUMENT, -1,
                              "compact needs a different output stream");
+    }
+    if (zip->zip64) {
+        return gtt_error_set(err, GTT_ERR_ZIP64, -1,
+                             "ZIP64 archives are read-only here");
     }
     if (zip->count > 0xFFFFu) {
         return gtt_error_set(err, GTT_ERR_TOO_LARGE, -1,

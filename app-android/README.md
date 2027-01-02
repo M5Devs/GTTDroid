@@ -119,7 +119,8 @@ means renaming the native symbols too, otherwise every call fails with
 ## Where the vanilla station comes from
 
 `RadioInstaller.openSource()` asks three places, in this order, and streams the
-archive through a byte-range window in every case — nothing is extracted:
+archive through a byte-range window — nothing is extracted unless the APK
+stores that one asset as DEFLATE:
 
 1. `Android/obb/<game>/main.*.obb` (and `patch.*.obb`), located case- and
    layout-insensitively inside the ZIP.
@@ -128,21 +129,35 @@ archive through a byte-range window in every case — nothing is extracted:
    no `main.*.obb` at all: its `assets/audio/streams/<CODE>.osw` lives inside
    `base.apk`, and an APK is a ZIP, so the same window reads it. Handing the
    2.46 GB file around is never necessary and never happens.
+
+   This lookup only works because `AndroidManifest.xml` names the game in
+   `<queries>`: since Android 11 the package manager throws
+   `NameNotFoundException` for an installed app the calling manifest does not
+   list, which read as "not installed" on a phone running 2.11.277 (and
+   silently broke *Open game*, which needs the same visibility).
+   `ManifestQueriesTest` compares `GamePaths.PACKAGE` with the `<queries>`
+   block, and CI re-checks the built APK with `aapt2 dump xmltree`.
 3. `files/audio/STREAMS/<CODE>.osw` (direct, Shizuku or the SAF tree), which may
    already be our own earlier output — hence last.
 
-The APK scan tries `base.apk` first, then each split, and accepts the first
-entry whose ZIP method is **STORE**. An asset compressed with DEFLATE cannot be
-windowed, so it is reported as exactly that —
+The APK scan tries `base.apk` first, then each split, and takes the first entry
+it can read:
 
-```
-base.apk: assets/audio/streams/CH.osw is DEFLATE, only STORE entries can be streamed
-```
+* **STORE** — read in place through a byte-range window (the OBB path), zero
+  copies.
+* **DEFLATE** — `aapt2` compresses every asset whose extension is not in its
+  no-compress list, and `.osw` is not in it, so a store-built APK has the
+  station at method 8. That one entry is inflated once into
+  `cache/station-<CODE>.osw` by gtt-core's in-tree inflater (64 KiB windows,
+  32 KiB history; flat RSS) and then read like a local file. The scratch is
+  deleted when the install finishes and swept at the next start.
+* any other method — named as such (`method=12`) instead of "not found".
 
-— instead of "the game has not unpacked its audio". When nothing is found
-anywhere, the error's **Technical details** list every path tried, whether it
-was readable, how many entries each archive had, and the `.osw` names it really
-contains, so an unpacked install and a packaged AIO build look different.
+When nothing is found anywhere, the error's **Technical details** list every
+path tried, whether it was readable, how many entries each archive had, the
+`.osw` names it really contains, and the last native refusal
+(`GTT_ERR_…: …`), so an unpacked install, a packaged AIO build and an archive
+gtt-core refused look different.
 
 A `GameStatus` with a >500 MB APK and no OBB is flagged as AIO: Home shows
 `AIO APK (2.46 GB) — no OBB needed` and the OBB row reads `not needed (AIO APK)`
@@ -227,6 +242,39 @@ every event, and its **Refresh** button drops the cached shell answer so
 `pingBinder()` and `sh -c true` really run again. Each event is logged as
 `GTTDroid/Shizuku: event=BINDER_RECEIVED ping=true`, so `adb logcat -s
 GTTDroid/Shizuku` shows the sequence when a device still misbehaves.
+
+### Shizuku is uid 2000: stream into the shell, never `cp` out of staging
+
+Shizuku runs commands as `adb shell` (`uid 2000`), which **cannot open the
+app's private folder** (`/data/user/0/<app>/…`, mode 0700, SELinux
+`app_data_file`). A `cp /data/user/0/<app>/files/station_stage/MH/MH.osw
+/storage/emulated/0/Android/data/com.rockstargames.gtasa/files/audio/STREAMS/MH.osw`
+therefore fails with `Permission denied` however good the grant is — the exact
+`copy=cp failed` line from the Oppo A73 report.
+
+`ShizukuSupport` never passes a private path to the shell as an input any more:
+
+| Direction | Command | Who opens the file |
+|---|---|---|
+| app → game | `mkdir -p '<dir>' && cat > '<dst>.tmp' && mv -f '<dst>.tmp' '<dst>'` | the app streams 64 KiB windows into the process's stdin |
+| game → app (backup) | `cat '<src>'` | the app reads stdout into its own file |
+| verify | `wc -c < '<dst>'` | the shell, so a landed file is proven whole without reading it back |
+
+`ShizukuShell` builds that text (POSIX single-quote escaping, unit-tested
+against a real `/bin/sh`), `ShellStream.pump()` moves the bytes, and
+`ShizukuSupport.ShellResult` carries the exit code plus the shell's `stderr`
+into Technical details — `write MH.osw: exit=1: Permission denied` instead of
+`cp failed`. A failed transfer removes `<dst>.tmp` (the rename never happens),
+and a failed size check writes the backed-up original back.
+
+Both the `.osw` and the `.osw.idx` go through the same path, and so does
+`gtt_radio.ini` and a Custom Radio folder. The staged pair is verified locally
+by `verifyInstalled()` *before* it is sent, which is the last moment its
+content can be checked.
+
+The station folder is chosen from what the shell sees: if `files/audio/streams`
+(lower-case, as an AIO 2.11.277 package stores it) already exists it wins,
+otherwise `STREAMS` is created.
 
 Large files are never loaded into RAM: every engine call streams through a
 64 KB buffer over a duplicated file descriptor, and operations can be cancelled

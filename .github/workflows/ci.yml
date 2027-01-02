@@ -119,9 +119,24 @@ jobs:
             "ndk;${{ env.NDK_VERSION }}" "cmake;${{ env.CMAKE_VERSION }}" > /dev/null
           echo "NDK:   $(ls "$ANDROID_HOME/ndk")"
           echo "CMake: $(ls "$ANDROID_HOME/cmake")"
-      - name: Unit tests and debug APK
+      - name: Unit tests, lint and debug APK
         working-directory: app-android
-        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest assembleDebug
+        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest lintDebug assembleDebug
+      - name: Verify the merged manifest keeps package visibility
+        run: |
+          APK=app-android/app/build/outputs/apk/debug/app-debug.apk
+          AAPT2="$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)"
+          "$AAPT2" dump xmltree "$APK" --file AndroidManifest.xml > /tmp/xmltree.txt
+          echo "--- <queries> in the merged manifest ---"
+          sed -n '/E: queries/,/E: application/p' /tmp/xmltree.txt
+          for pkg in com.rockstargames.gtasa moe.shizuku.privileged.api; do
+            # aapt2 prints android:name(0x01010003)="value", so match on ="value".
+            if ! grep -q "=\"$pkg\"" /tmp/xmltree.txt; then
+              echo "::error::<queries> lost $pkg; an installed game is invisible on Android 11+"
+              exit 1
+            fi
+            echo "queries: $pkg present"
+          done
       - name: Verify APK contains both ABIs
         run: |
           APK=app-android/app/build/outputs/apk/debug/app-debug.apk

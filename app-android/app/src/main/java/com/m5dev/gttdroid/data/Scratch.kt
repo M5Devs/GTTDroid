@@ -32,6 +32,7 @@ object Scratch {
         "imports",
         "studio",
         "restore-",
+        "station-",
         "convert",
     )
 

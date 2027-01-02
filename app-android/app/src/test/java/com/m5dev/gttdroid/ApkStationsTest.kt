@@ -12,6 +12,7 @@ import com.m5dev.gttdroid.data.GameInstall
 import com.m5dev.gttdroid.data.GamePaths
 import com.m5dev.gttdroid.data.GameStatus
 import com.m5dev.gttdroid.domain.ApkAttempt
+import com.m5dev.gttdroid.domain.ApkPlan
 import com.m5dev.gttdroid.domain.ApkStations
 import com.m5dev.gttdroid.domain.ObbStationHit
 import org.junit.Assert.assertEquals
@@ -131,31 +132,50 @@ class ApkStationsTest {
     }
 
     @Test
-    fun deflateIsNamedInsteadOfReportedMissing() {
-        val choice = ApkStations.choose(
-            listOf(ApkAttempt(base(2 * gb), hit(method = ApkStations.METHOD_DEFLATE))),
-        )
-        assertFalse(choice.found)
-        assertNull(choice.archive)
-        val note = choice.notes.single()
-        assertTrue(note, note.contains("DEFLATE"))
-        assertTrue(note, note.contains("STORE"))
-        assertTrue(note, note.contains("assets/audio/streams/CH.osw"))
+    fun aStoreHitIsStreamedWithoutWritingAnything() {
+        val choice = ApkStations.choose(listOf(ApkAttempt(base(2 * gb), hit())))
+        assertTrue(choice.found)
+        assertEquals(ApkPlan.STREAM, choice.plan)
+        assertTrue(choice.notes.single(), choice.notes.single().contains("STORE"))
     }
 
     @Test
-    fun aDeflatedBaseStillLetsASplitServe() {
-        val split = split("assets", 1024L)
+    fun aDeflatedAssetIsInflatedInsteadOfReportedMissing() {
+        /* aapt2 deflates ".osw" by default, so an AIO built without a
+         * no-compress rule has its station at method 8: usable, not missing. */
+        val choice = ApkStations.choose(
+            listOf(ApkAttempt(base(2 * gb), hit(method = ApkStations.METHOD_DEFLATE))),
+        )
+        assertTrue(choice.found)
+        assertEquals(ApkPlan.INFLATE, choice.plan)
+        assertEquals("assets/audio/streams/CH.osw", choice.entry)
+        val note = choice.notes.single()
+        assertTrue(note, note.contains("DEFLATE"))
+        assertTrue(note, note.contains("inflated to cache"))
+    }
+
+    @Test
+    fun aDeflatedBaseStillLetsASplitServeFirst() {
+        /* The base is asked first, so a DEFLATE base is taken there: the
+         * inflater costs 28 MB of cache but keeps the user's station. */
         val choice = ApkStations.choose(
             listOf(
                 ApkAttempt(base(2 * gb), hit(method = ApkStations.METHOD_DEFLATE)),
-                ApkAttempt(split, hit(name = "streams/CH.osw")),
+                ApkAttempt(split("assets", 1024L), hit(name = "streams/CH.osw")),
             ),
         )
-        assertTrue(choice.found)
-        assertEquals(split, choice.archive)
-        assertEquals("streams/CH.osw", choice.entry)
-        assertTrue(choice.notes.first().contains("DEFLATE"))
+        assertEquals(base(2 * gb), choice.archive)
+        assertEquals(ApkPlan.INFLATE, choice.plan)
+    }
+
+    @Test
+    fun anUnknownMethodIsNotUsable() {
+        val choice = ApkStations.choose(
+            listOf(ApkAttempt(base(2 * gb), hit(method = 99))),
+        )
+        assertFalse(choice.found)
+        assertNull(choice.plan)
+        assertTrue(choice.notes.single(), choice.notes.single().contains("method=99"))
     }
 
     @Test

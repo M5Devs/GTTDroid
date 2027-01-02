@@ -28,8 +28,15 @@
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="29" />
 
-    <!-- Package visibility for the optional Shizuku app (Android 11+). -->
+    <!--
+      Package visibility (Android 11+). Without an entry here
+      getApplicationInfo() throws NameNotFoundException for an installed app,
+      which is how "GTA: SA is not installed" appeared on an Oppo A73 that had
+      2.11.277 installed. The game package is GamePaths.PACKAGE; the second one
+      is the optional Shizuku app.
+    -->
     <queries>
+        <package android:name="com.rockstargames.gtasa" />
         <package android:name="moe.shizuku.privileged.api" />
     </queries>
 

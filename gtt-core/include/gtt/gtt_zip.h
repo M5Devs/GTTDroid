@@ -34,8 +34,8 @@ typedef struct gtt_zip gtt_zip;
 typedef struct gtt_zip_entry {
     const char *name;
     uint32_t crc32;
-    uint32_t compressed_size;
-    uint32_t uncompressed_size;
+    uint64_t compressed_size;
+    uint64_t uncompressed_size;
     uint64_t header_offset; /* Local File Header, absolute offset */
     uint64_t data_offset;   /* payload, absolute offset */
     uint16_t method;
@@ -46,12 +46,15 @@ typedef struct gtt_zip_entry {
 } gtt_zip_entry;
 
 /*
- * Opens a ZIP32 archive. The stream must be seekable and readable; when
- * writable is non-zero, replace operations may modify it in place.
+ * Opens a ZIP archive. The stream must be seekable and readable; when writable
+ * is non-zero, replace operations may modify it in place.
  *
- * Fails with GTT_ERR_ZIP64 / GTT_ERR_MULTI_DISK for archives this module does
- * not handle. Encrypted and deflated entries are listed normally; only
- * in-place replace refuses them (GTT_ERR_ENCRYPTED / GTT_ERR_COMPRESSED).
+ * Both the classic ZIP32 layout and the ZIP64 end record are read, so APKs and
+ * OBBs of any size open; ZIP64 archives are read-only here (replace/compact
+ * return GTT_ERR_ZIP64). Multi-disk archives return GTT_ERR_MULTI_DISK.
+ * Encrypted and deflated entries are listed normally; gtt_zip_extract() writes
+ * both, only in-place replace refuses them (GTT_ERR_ENCRYPTED /
+ * GTT_ERR_COMPRESSED).
  */
 gtt_status gtt_zip_open(gtt_stream *stream, int writable, gtt_zip **out,
                         gtt_error *err);
@@ -84,6 +87,9 @@ const gtt_zip_entry *gtt_zip_find_station(const gtt_zip *zip, const char *code,
 size_t gtt_zip_collect_stream_samples(const gtt_zip *zip, const char **out,
                                       size_t cap);
 
+/* Non-zero when the archive was read through a ZIP64 end record. */
+int gtt_zip_is_zip64(const gtt_zip *zip);
+
 /* Non-zero once the archive on the stream differs from the one on disk. */
 int gtt_zip_is_dirty(const gtt_zip *zip);
 
@@ -109,7 +115,11 @@ gtt_status gtt_zip_replace(gtt_zip *zip, const char *name, gtt_stream *data,
 gtt_status gtt_zip_replace_bytes(gtt_zip *zip, const char *name,
                                  const void *data, size_t size, gtt_error *err);
 
-/* Streams one entry out and verifies its CRC-32. */
+/*
+ * Streams one entry out and verifies its CRC-32. STORE payloads are copied,
+ * DEFLATE payloads are inflated through a fixed 64 KiB window, so memory stays
+ * flat no matter how large the entry or the archive is.
+ */
 gtt_status gtt_zip_extract(gtt_zip *zip, const char *name, gtt_stream *out,
                            gtt_error *err);
 
