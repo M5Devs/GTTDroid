@@ -62,6 +62,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.m5dev.gttdroid.R
 import com.m5dev.gttdroid.data.AccessAction
+import com.m5dev.gttdroid.data.GameApk
 import com.m5dev.gttdroid.data.GamePaths
 import com.m5dev.gttdroid.data.PathStatus
 import com.m5dev.gttdroid.data.RadioInstaller
@@ -880,11 +881,18 @@ private fun unreadableLabel(row: TrackRow): String {
     }
 }
 
-/** Launch GTA: SA when it is installed; never crash when it is not. */
+/**
+ * Launch GTA: SA when it is installed; never crash when it is not. A null
+ * intent is not proof of a missing game (Android 11+ hides packages the
+ * manifest does not name), so the toast adds GameApk's reason when a lookup
+ * has already run.
+ */
 private fun openGame(context: Context) {
     val intent: Intent? = context.packageManager.getLaunchIntentForPackage(GamePaths.PACKAGE)
     if (intent == null) {
-        Toast.makeText(context, context.getString(R.string.open_game_missing), Toast.LENGTH_LONG).show()
+        val why = GameApk.refusal?.let { "\n$it" }.orEmpty()
+        Toast.makeText(context, context.getString(R.string.open_game_missing) + why, Toast.LENGTH_LONG)
+            .show()
         return
     }
     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
